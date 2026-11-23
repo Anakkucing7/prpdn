@@ -2,6 +2,8 @@
 
 Phase 1: institutional application shell and interactive component foundation.
 
+See [Authors and contributions](AUTHORS.md) for project credits and selected development history.
+
 ## Run locally
 
 Use Node.js 20.9 or later and npm.
