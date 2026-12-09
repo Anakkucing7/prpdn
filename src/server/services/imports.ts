@@ -37,8 +37,8 @@ export async function stageFile(file:ParsedFile,datasetInput:unknown,mappingInpu
  for(const row of prepared)if(counts.get(row.key)!>1)row.findings.push({severity:'ERROR',code:'DUPLICATE',message:'Identitas berulang dalam batch. Koreksi kunci atau tolak baris duplikat sebelum persetujuan.'});
  return db().$transaction(async tx=>{
   const canAcceptAll=changeMode==='ACCEPT_ALL'&&prepared.every(r=>!r.findings.some(f=>f.severity==='ERROR'));
-  const batch=await tx.importBatch.create({data:{filename:file.filename,sha256:file.sha256,size:file.size,dataset,sheet:file.sheet!,columns:file.sql?Object.keys(prepared[0].source):file.columns!,mapping:auditJson(mapping),changeMode,codeSystem,creatorId:actor.id,status:canAcceptAll?'READY':'REVIEW'}});
-  for(let i=0;i<prepared.length;i+=250)await tx.importRow.createMany({data:prepared.slice(i,i+250).map(r=>({batchId:batch.id,rowNumber:r.rowNumber,original:auditJson(r.data),corrected:file.sql?auditJson(r.source):Prisma.DbNull,normalized:auditJson(r.normalized),findings:auditJson(r.findings),status:status(r.findings),decision:canAcceptAll?'ACCEPT':'PENDING',reviewNote:canAcceptAll?'Diterima melalui opsi Terima seluruh perubahan.':null,reviewedBy:canAcceptAll?actor.id:null,reviewedAt:canAcceptAll?new Date():null}))});
+  const batch=await tx.importBatch.create({data:{filename:file.filename,sha256:file.sha256,size:file.size,dataset,sheet:file.sheet!,columns:file.sql?Object.keys(prepared[0].source):file.columns!,mapping:auditJson(mapping),changeMode,codeSystem,creatorId:actor.id,status:canAcceptAll||prepared.every(r=>r.identical)?'READY':'REVIEW'}});
+  for(let i=0;i<prepared.length;i+=250)await tx.importRow.createMany({data:prepared.slice(i,i+250).map(r=>{const ignored=r.identical;return {batchId:batch.id,rowNumber:r.rowNumber,original:auditJson(r.data),corrected:file.sql?auditJson(r.source):Prisma.DbNull,normalized:auditJson(r.normalized),findings:auditJson(r.findings),status:status(r.findings),decision:ignored?'IGNORE':canAcceptAll?'ACCEPT':'PENDING',reviewNote:ignored?'Identik dengan data tersimpan; diabaikan otomatis.':canAcceptAll?'Diterima melalui opsi Terima seluruh perubahan.':null,reviewedBy:ignored||canAcceptAll?actor.id:null,reviewedAt:ignored||canAcceptAll?new Date():null};})});
   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:file.sql?'SQL_IMPORT_STAGED':'IMPORT_STAGED',module:'import',entity:batch.id,after:{dataset,file:file.filename,sha256:file.sha256,rows:prepared.length,changeMode,acceptedAll:canAcceptAll}}});
   return {id:batch.id,version:batch.version};
  },{timeout:120000});
@@ -49,9 +49,9 @@ export async function batchAccess(id:string,actor:Actor,action:'view'|'manage'='
  datasetPermission(actor,batch.dataset,action);return batch;
 }
 async function summary(id:string){
- const groups=await db().importRow.groupBy({by:['status','decision'],where:{batchId:id},_count:true});
- const counts={total:0,valid:0,warning:0,error:0,accepted:0,rejected:0,pending:0};
- for(const g of groups){counts.total+=g._count;if(g.status==='VALID')counts.valid+=g._count;if(g.status==='WARNING')counts.warning+=g._count;if(g.status==='ERROR')counts.error+=g._count;if(g.decision==='ACCEPT')counts.accepted+=g._count;else if(g.decision==='REJECT')counts.rejected+=g._count;else counts.pending+=g._count;}
+ const rows=await db().importRow.findMany({where:{batchId:id},select:{status:true,decision:true,findings:true}});
+ const counts={total:0,valid:0,warning:0,error:0,accepted:0,rejected:0,pending:0,ignored:0,updates:0,inserts:0};
+ for(const row of rows){counts.total++;if(row.status==='VALID')counts.valid++;if(row.status==='WARNING')counts.warning++;if(row.status==='ERROR')counts.error++;if(row.decision==='ACCEPT'){counts.accepted++;if((row.findings as Finding[]).some(f=>f.code==='DB_CONFLICT'))counts.updates++;else counts.inserts++;}else if(row.decision==='REJECT')counts.rejected++;else if(row.decision==='IGNORE')counts.ignored++;else counts.pending++;}
  return counts;
 }
 export async function batchHistory(actor:Actor,page=1){
@@ -62,7 +62,7 @@ export async function batchHistory(actor:Actor,page=1){
 }
 export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  await batchAccess(id,actor);
- const page=z.coerce.number().int().min(1).max(100000).parse(query.get('page')||1),decision=z.enum(['all','PENDING','ACCEPT','REJECT']).parse(query.get('decision')||'all');
+ const page=z.coerce.number().int().min(1).max(100000).parse(query.get('page')||1),decision=z.enum(['all','PENDING','ACCEPT','REJECT','IGNORE']).parse(query.get('decision')||'all');
  const batch=await db().importBatch.findUniqueOrThrow({where:{id},include:{creator:{select:{name:true}}}});
  const where={batchId:id,...(decision!=='all'?{decision}:{})};
  const [rows,total,counts]=await Promise.all([db().importRow.findMany({where,orderBy:{rowNumber:'asc'},take:25,skip:(page-1)*25}),db().importRow.count({where}),summary(id)]);
@@ -74,13 +74,14 @@ export async function reviewRow(id:string,input:unknown,actor:Actor){
  return db().$transaction(async tx=>{
   const batch=await tx.importBatch.update({where:{id,version:payload.batchVersion,status:{in:['REVIEW','READY']}},data:{version:{increment:1}}});
   const row=await tx.importRow.findUnique({where:{id:payload.rowId}});if(!row||row.batchId!==id)throw new HttpError(404,'Baris tidak ditemukan.');
+  if(row.decision==='IGNORE')throw new HttpError(409,'Baris identik diabaikan otomatis dan tidak perlu ditinjau.');
   const corrected=payload.corrected??row.corrected??row.original;
     const {normalized,findings}=normalize(corrected as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,await references(tx,batch.dataset),batch.codeSystem as 'BPS'|'KEMENDAGRI');
   if(payload.decision==='ACCEPT'&&findings.some(f=>f.severity==='ERROR'))throw new HttpError(422,'Koreksi kesalahan sebelum menerima baris.');
   if((payload.decision==='REJECT'||payload.corrected||findings.length)&&!payload.reviewNote)throw new HttpError(422,'Catatan tinjauan wajib untuk penolakan, koreksi, atau peringatan.');
   await tx.importRow.update({where:{id:row.id,version:payload.version},data:{corrected:auditJson(corrected),normalized:auditJson(normalized),findings:auditJson(findings),status:status(findings),decision:payload.decision,reviewNote:payload.reviewNote,reviewedBy:actor.id,reviewedAt:new Date(),version:{increment:1}}});
-  const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}}),accepted=await tx.importRow.count({where:{batchId:id,decision:'ACCEPT'}});
-  await tx.importBatch.update({where:{id},data:{status:!pending&&accepted?'READY':'REVIEW'}});
+  const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}});
+  await tx.importBatch.update({where:{id},data:{status:!pending?'READY':'REVIEW'}});
   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:`ROW_${payload.decision}`,module:'validation',entity:row.id,before:auditJson({decision:row.decision,corrected:row.corrected}),after:auditJson({decision:payload.decision,corrected,reviewNote:payload.reviewNote})}});
   return {version:batch.version};
  },{timeout:30000});
@@ -93,6 +94,7 @@ export async function reviewRows(id:string,input:unknown,actor:Actor){
   const batch=await tx.importBatch.update({where:{id,version:payload.batchVersion,status:{in:['REVIEW','READY']}},data:{version:{increment:1}}});
   const rows=await tx.importRow.findMany({where:{batchId:id,id:{in:payload.rowIds}}});
   if(rows.length!==payload.rowIds.length)throw new HttpError(404,'Sebagian baris tidak ditemukan dalam batch ini.');
+  if(rows.some(row=>row.decision==='IGNORE'))throw new HttpError(409,'Baris identik diabaikan otomatis dan tidak dapat diubah melalui tinjauan massal.');
   const refs=await references(tx,batch.dataset),note=payload.decision==='ACCEPT'?'Diterima melalui tinjauan massal.':payload.decision==='REJECT'?'Ditolak melalui tinjauan massal.':'';
   const updates=[] as {id:string;corrected:unknown;normalized:unknown;findings:unknown;status:string}[];
   for(const row of rows){
@@ -102,14 +104,15 @@ export async function reviewRows(id:string,input:unknown,actor:Actor){
    updates.push({id:row.id,corrected:auditJson(corrected),normalized:auditJson(result.normalized),findings:auditJson(result.findings),status:status(result.findings)});
   }
   for(const item of updates)await tx.importRow.update({where:{id:item.id},data:{corrected:item.corrected as Prisma.InputJsonValue,normalized:item.normalized as Prisma.InputJsonValue,findings:item.findings as Prisma.InputJsonValue,status:item.status,decision:payload.decision,reviewNote:note,reviewedBy:actor.id,reviewedAt:new Date(),version:{increment:1}}});
-  const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}}),accepted=await tx.importRow.count({where:{batchId:id,decision:'ACCEPT'}});
-  await tx.importBatch.update({where:{id},data:{status:!pending&&accepted?'READY':'REVIEW'}});
+  const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}});
+  await tx.importBatch.update({where:{id},data:{status:!pending?'READY':'REVIEW'}});
   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:`ROWS_${payload.decision}`,module:'validation',entity:id,after:{count:rows.length,rowIds:payload.rowIds}}});
   return {version:batch.version,count:rows.length};
  },{timeout:60000});
 }
 export async function finishBatch(id:string,input:unknown,actor:Actor){
  const payload=z.object({version:z.number().int().positive(),action:z.enum(['COMMIT','REJECT']),note:z.string().trim().max(2000)}).strict().parse(input);
+ if(!['administrator','super-admin'].includes(actor.roleId))throw new HttpError(403,'Persetujuan batch hanya dapat dilakukan Administrator atau Super Admin.');
  await batchAccess(id,actor,'manage');
  if(payload.action==='REJECT'&&!payload.note)throw new HttpError(422,'Alasan penolakan batch wajib diisi.');
  return db().$transaction(async tx=>{
@@ -118,12 +121,14 @@ export async function finishBatch(id:string,input:unknown,actor:Actor){
   const batch=await tx.importBatch.update({where:{id,version:payload.version,status:{in:payload.action==='COMMIT'?['READY']:['REVIEW','READY']}},data:{status:payload.action==='COMMIT'?'IMPORTING':'REJECTED',version:{increment:1}}});
   const rows=await tx.importRow.findMany({where:{batchId:id},orderBy:{rowNumber:'asc'}});
   if(payload.action==='COMMIT'){
-   if(rows.some(r=>r.decision==='PENDING')||!rows.some(r=>r.decision==='ACCEPT'))throw new HttpError(409,'Semua baris harus ditinjau dan minimal satu diterima.');
+   if(rows.some(r=>r.decision==='PENDING')||(!rows.some(r=>r.decision==='ACCEPT')&&!rows.some(r=>r.decision==='IGNORE')))throw new HttpError(409,'Semua baris harus ditinjau dan minimal satu baris diterima atau identik yang diabaikan.');
    const refs=await references(tx,batch.dataset),keys=new Set<string>();
    const records:Prisma.ObservationCreateManyInput[]=[];
    for(const row of rows.filter(r=>r.decision==='ACCEPT')){
     const {normalized:n,findings,key}=normalize((row.corrected??row.original) as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,refs,batch.codeSystem as 'BPS'|'KEMENDAGRI');
     if(findings.some(f=>f.severity==='ERROR')||keys.has(key))throw new HttpError(409,`Baris ${row.rowNumber} memiliki konflik atau referensi berubah. Kembalikan keputusan baris untuk ditinjau; tidak ada record yang disimpan.`);
+    const wasUpdate=(row.findings as Finding[]).some(f=>f.code==='DB_CONFLICT'),isUpdate=findings.some(f=>f.code==='DB_CONFLICT');
+    if(wasUpdate!==isUpdate)throw new HttpError(409,`Data untuk baris ${row.rowNumber} berubah setelah ditinjau. Muat ulang batch dan tinjau ulang sebelum menyetujui.`);
     if(findings.length&&!row.reviewNote)throw new HttpError(409,`Baris ${row.rowNumber} memerlukan catatan tinjauan.`);
     keys.add(key);
     const original=row.original as Record<string,unknown>;

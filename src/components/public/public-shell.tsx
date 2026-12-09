@@ -236,6 +236,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
               <Link href={account || sessionError ? '/admin/' : '/login'}>Portal Pengelola</Link>
             </div>
           </div>
+          <p className="footer-credit">Refitz Al Fathul Akbar</p>
         </div>
       </footer>
     </div>

@@ -71,7 +71,7 @@ export function AppShell({ children,profile,branding={name:'PRPDN',description:'
           </Dialog>
         </div>
       </header>
-      <main id="main-content" tabIndex={-1} className="main-content">{children}<footer className="page-footer"><span>{branding.name}</span><span>Ruang kerja administrasi</span></footer></main>
+      <main id="main-content" tabIndex={-1} className="main-content">{children}<footer className="page-footer"><span>{branding.name}</span><span>Ruang kerja administrasi</span><span className="page-footer-credit">Refitz Al Fathul Akbar</span></footer></main>
     </div>
   </div>;
 }

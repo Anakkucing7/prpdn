@@ -1432,6 +1432,8 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
   color: #8ba2bd;
 }
 
+.public-footer .footer-credit { margin: 8px 0 0; text-align: center; font-size: 8px; line-height: 1.2; letter-spacing: .04em; color: rgba(139, 162, 189, .52); }
+
 .footer-sub-links {
   display: flex;
   align-items: center;

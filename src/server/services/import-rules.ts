@@ -6,16 +6,16 @@ import {HttpError} from '../access';
 import {db} from '../db';
 type Client=Prisma.TransactionClient;
 export async function references(client:Client=db(),dataset?:string){
- const [regions,regionCodes,years,dimensionYears,pillars,indicators,unmatched]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,metadata:true}}),client.regionCode.findMany({select:{system:true,code:true,regionCode:true,verified:true}}),client.year.findMany(),client.dimTime.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({where:{regionCode:null,...(dataset?{dataset}:{})},select:{dataset:true,regionCode:true,sourceCode:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}})]);
+ const [regions,regionCodes,years,dimensionYears,pillars,indicators,unmatched]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,metadata:true}}),client.regionCode.findMany({select:{system:true,code:true,regionCode:true,verified:true}}),client.year.findMany(),client.dimTime.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({where:{regionCode:null,...(dataset?{dataset}:{})},select:{dataset:true,regionCode:true,sourceCode:true,sourceName:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}})]);
  const factTables:[string,string][]=[['factTotalIdsdProvince','idsd'],['factTotalIdsdMunicipality','idsd'],['factPillarScoreProvince','idsd-pillar'],['factPillarScoreMunicipality','idsd-pillar'],['factKfdProvince','kfd'],['factKfdMunicipality','kfd'],['factEppdProvince','eppd'],['factEppdMunicipality','eppd'],['factPovertyProvince','poverty'],['factPovertyMunicipality','poverty'],['factRpjmdProvince','rpjmd']];
  const factClient=client as unknown as Record<string,{findMany():Promise<Record<string,unknown>[]>}>;
  const factRows=await Promise.all(factTables.filter(([,owner])=>!dataset||owner===dataset).map(([model])=>factClient[model].findMany()));
  const activeTables=factTables.filter(([,owner])=>!dataset||owner===dataset);
- type ReferenceObservation={id:string;dataset:string;regionCode:string|null;sourceCode:string|null;year:number|null;period:string|null;pillarId:number|null;indicator:string|null;unit:string|null;category:string|null;value:unknown;endValue:unknown};
+ type ReferenceObservation={id:string;dataset:string;regionCode:string|null;sourceCode:string|null;sourceName:string|null;year:number|null;period:string|null;pillarId:number|null;indicator:string|null;unit:string|null;category:string|null;value:unknown;endValue:unknown};
  const observations=[...factRows.flatMap((rows,i)=>rows.map(row=>({...row,dataset:activeTables[i][1],regionCode:(row.provinceCode??row.municipalityCode??null) as string|null}))),...unmatched] as unknown as ReferenceObservation[];
  const knownYears=new Map<number,{id:number|null;year:number;sequence:number|null;sourceRow:number|null;provenance:string|null}>(years.map(y=>[y.year,{id:y.id,year:y.year,sequence:y.sequence,sourceRow:y.sourceRow,provenance:y.provenance}]));for(const y of dimensionYears)if(!knownYears.has(y.year))knownYears.set(y.year,{id:null,year:y.year,sequence:y.rpjmdYear,sourceRow:null,provenance:'dim_waktu'});
- const existingKeys=new Map<string,number>();for(const row of observations){const key=identity(row);existingKeys.set(key,(existingKeys.get(key)||0)+1);}
- return {regions,regionCodes,years:[...knownYears.values()],pillars,indicators,observations,existingKeys};
+ const observationsByKey=new Map<string,ReferenceObservation[]>();for(const row of observations){const key=identity(row);observationsByKey.set(key,[...(observationsByKey.get(key)??[]),row]);}
+ return {regions,regionCodes,years:[...knownYears.values()],pillars,indicators,observations,observationsByKey};
 }
 type References=Awaited<ReturnType<typeof references>>;
 const text=(value:unknown)=>value===null||value===undefined?'':String(value).trim();
@@ -65,7 +65,13 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
  const normalized:Normalized={dataset,code,regionCode:region?.code??null,name:sourceName||region?.name||'',year,yearId:yearRef?.id??null,value,endValue,pillarId,indicator,unit,period,category,population,povertyLine};
  for(const [field,max] of [['name',191],['indicator',191],['unit',100],['category',100]] as const)if(text(normalized[field]).length>max)issue('ERROR','LENGTH',`${field}: maksimum ${max} karakter.`);
  const key=identity(normalized);
- const existing=refs.existingKeys.get(key);
- if(existing)issue('WARNING','DB_CONFLICT',`Identitas sudah ada (${existing} record). Jika diterima, data dengan identitas yang sama akan diperbarui.`);
- return {normalized,findings,key};
+ const existingRows=refs.observationsByKey.get(key)??[];
+ const same=(left:unknown,right:unknown)=>{
+  if(left===null||left===undefined||right===null||right===undefined)return left==null&&right==null;
+  try{return new Prisma.Decimal(String(left)).equals(new Prisma.Decimal(String(right)));}catch{return String(left)===String(right);}
+ };
+ const identical=existingRows.length===1&&(()=>{const old=existingRows[0];return old.sourceCode===normalized.code&&old.sourceName===normalized.name&&old.pillarId===normalized.pillarId&&old.indicator===normalized.indicator&&old.unit===normalized.unit&&old.period===normalized.period&&old.category===normalized.category&&same(old.value,normalized.value)&&same(old.endValue,normalized.endValue);})();
+ if(existingRows.length>1)issue('ERROR','DB_DUPLICATE','Beberapa record tersimpan memiliki identitas yang sama. Rapikan record lama sebelum mengimpor perubahan ini.');
+ else if(existingRows.length===1&&!identical){const old=existingRows[0],changes:string[]=[];if(!same(old.value,normalized.value))changes.push(`nilai ${old.value??'kosong'} → ${normalized.value??'kosong'}`);if(!same(old.endValue,normalized.endValue))changes.push(`nilai akhir ${old.endValue??'kosong'} → ${normalized.endValue??'kosong'}`);if(old.sourceName!==normalized.name)changes.push(`nama ${old.sourceName??'kosong'} → ${normalized.name||'kosong'}`);if(old.sourceCode!==normalized.code)changes.push(`kode sumber ${old.sourceCode??'kosong'} → ${normalized.code||'kosong'}`);if(old.pillarId!==normalized.pillarId)changes.push('pilar berubah');if(old.indicator!==normalized.indicator)changes.push('indikator berubah');if(old.unit!==normalized.unit)changes.push('satuan berubah');if(old.period!==normalized.period)changes.push('periode berubah');if(old.category!==normalized.category)changes.push('kategori berubah');issue('WARNING','DB_CONFLICT',`Identitas sudah ada. Perubahan: ${changes.join('; ')}. Jika diterima, data lama akan diperbarui setelah persetujuan Administrator atau Super Admin.`);}
+ return {normalized,findings,key,identical};
 }

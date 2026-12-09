@@ -3,7 +3,7 @@ import {apiError,body,json} from '@/server/http';
 import {parseUpload,importLimits} from '@/server/services/import-files';
 import {stageFile,batchDetail,batchHistory,reviewRow,reviewRows,finishBatch} from '@/server/services/imports';
 import {db} from '@/server/db';
-import {permitted,type Permissions} from '@/lib/permissions';
+import {effectivePermissions,permitted,type Permissions} from '@/lib/permissions';
 export const runtime='nodejs';
 export const maxDuration=180;
 type Context={params:Promise<{path?:string[]}>};
@@ -15,7 +15,7 @@ async function handle(request:Request,{params}:Context){
   const action=path[1],write=request.method!=='GET';
   if(write)sameOrigin(request);
   actor=await authorize(action==='review'||action==='bulk-review'||action==='finish'?'validation':new URL(request.url).searchParams.get('workspace')==='validation'?'validation':'import',action==='finish'?'approve':write?'manage':'view',request.headers);
-  if(request.method==='GET'&&path[0]==='config')return json({...importLimits(),sql:actor.roleId==='super-admin',review:permitted(actor.role.permissions as Permissions,'validation','manage'),approve:permitted(actor.role.permissions as Permissions,'validation','approve')});
+  if(request.method==='GET'&&path[0]==='config'){const permissions=effectivePermissions(actor.roleId,actor.role.permissions as Permissions);return json({...importLimits(),sql:actor.roleId==='super-admin',review:permitted(permissions,'validation','manage'),approve:['administrator','super-admin'].includes(actor.roleId)&&permitted(permissions,'validation','approve')});}
   if(request.method==='POST'&&path[0]==='upload'){
    const parsed=await parseUpload(request,actor.roleId==='super-admin');
    if(new URL(request.url).searchParams.get('stage')!=='true')return json(parsed);
