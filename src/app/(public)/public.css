@@ -2070,7 +2070,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
 .showcase-map-heading > div > p:last-child { margin: 12px 0 0; color: #586b80; font-size: 13px; line-height: 1.65; }
 .showcase-year-control { min-width: 148px; display: flex; flex-direction: column; gap: 7px; color: #586b80; font-size: 11px; font-weight: 600; }
 .showcase-year-control select { height: 44px; padding: 0 35px 0 12px; border: 1px solid #b4c2d0; border-radius: 0; color: #102d50; background: #fff; font: inherit; font-size: 14px; cursor: pointer; }
-.showcase-map-grid { display: grid; grid-template-columns: minmax(0, 2.25fr) minmax(265px, .78fr); border: 1px solid #dce5ee; background: #fff; box-shadow: 0 20px 54px #102d5010; }
+.showcase-map-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, .72fr); border: 1px solid #dce5ee; background: #fff; box-shadow: 0 20px 54px #102d5010; }
 .showcase-map-grid .showcase-live-map { min-width: 0; margin: 0; border: 0; border-right: 1px solid #dce5ee; }
 .showcase-map-grid .showcase-live-map .region-map { height: clamp(470px, 66vh, 720px); background: #edf3f7; }
 .showcase-map-grid .showcase-live-map .region-map-canvas { cursor: grab; }
@@ -2090,7 +2090,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
 .showcase-map-selection { min-height: 0; margin: 12px 0 0; color: #72859b; font-size: 10px; }
 .showcase-map-reset { align-self: flex-start; min-height: 42px; display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; padding: 0; border: 0; color: #255c89; background: transparent; font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
 .showcase-map-reset:hover { color: #102d50; }
-.showcase-map-caption { display: flex; justify-content: space-between; gap: 18px; padding-top: 12px; color: #72859b; font-size: 10px; }
+.showcase-map-caption { position: static; inset: auto; display: flex; grid-template-columns: none; justify-content: space-between; gap: 18px; padding-top: 12px; color: #72859b; font-size: 10px; }
 .showcase-map-caption > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
 .showcase-map-caption i { width: 7px; height: 7px; display: inline-block; background: #c33d46; }
 .showcase-inline-link { align-self: flex-start; min-height: 44px; display: inline-flex; align-items: center; gap: 8px; margin-top: 21px; color: #255c89; font-size: 12px; font-weight: 650; text-decoration: none; }
@@ -2113,7 +2113,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
   .showcase-art-image { height: 200px; min-height: 200px; }
   .showcase-toc-inner { gap: 17px; }
   .showcase-toc a { font-size: 11px; }
-  .showcase-map-grid { grid-template-columns: minmax(0, 1.8fr) minmax(240px, .86fr); }
+  .showcase-map-grid { grid-template-columns: minmax(0, 2.6fr) minmax(220px, .7fr); }
   .showcase-map-grid .showcase-live-map .region-map { height: clamp(440px, 62vh, 620px); }
   .showcase-map-insight { padding: 22px; }
 }
