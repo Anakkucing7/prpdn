@@ -35,7 +35,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
   const [activeHref, setActiveHref] = useState('/');
   const pathname = usePathname();
   const authPage = ['/login', '/register'].includes(pathname.replace(/\/+$/, ''));
-  const showcasePage = pathname === '/showcase';
+  const showcasePage = pathname.replace(/\/+$/, '') === '/showcase';
   const homePage = pathname === '/';
 
   useEffect(() => {
