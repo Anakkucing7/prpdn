@@ -21,7 +21,7 @@ const links = [
   ['/#data', 'Data & Indikator'],
   ['/#peta', 'Peta Interaktif'],
   ['/#perbandingan', 'Analisis Wilayah'],
-  ['/news/', 'News'],
+  ['/#news', 'News'],
   ['/#tentang', 'Tentang Data'],
 ];
 
@@ -71,12 +71,13 @@ export default function PublicShell({ children }: { children: React.ReactNode })
   const navigation = (
     <>
       {links.map(([href, label]) => {
-        const isCurrent = href === '/news/' ? pathname.replace(/\/+$/, '') === '/news' : href === activeHref && pathname === '/';
+        const isNewsPage = pathname.replace(/\/+$/, '') === '/news';
+        const isCurrent = href === '/#news' && isNewsPage || href === activeHref && pathname === '/';
         return (
           <Link
             key={href}
             href={href}
-            aria-current={isCurrent ? href === '/' || href === '/news/' ? 'page' : 'location' : undefined}
+            aria-current={isCurrent ? isNewsPage || href === '/' ? 'page' : 'location' : undefined}
             onClick={() => setOpen(false)}
             className="public-nav-link"
           >

@@ -176,6 +176,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
 }
 .public-site.is-home-page .public-source-tag { color: var(--public-text-secondary); }
 .public-site.is-home-page :is(#data, #peta, #perbandingan, #tentang) { scroll-margin-top: 24px; }
+.public-site.is-home-page #news { scroll-margin-top: 80px; }
 
 
 /* At the very top: transparent & merged with hero */
