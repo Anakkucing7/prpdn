@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import ShowcaseExperience from '@/components/public/showcase-experience';
+import { NewsHome } from '@/components/news/news-home';
 
 export const metadata: Metadata = {
   title: 'Ruang Inovasi | PRPDN',
@@ -7,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function ShowcasePage() {
-  return <ShowcaseExperience />;
+  return <ShowcaseExperience news={<NewsHome />} />;
 }

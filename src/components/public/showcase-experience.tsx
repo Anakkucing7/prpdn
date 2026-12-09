@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowDown, ArrowRight, ArrowUpRight, BarChart3, Check, ClipboardCheck,
   Copy, Database, Layers3, MapPinned, Maximize2, Minimize2, RotateCcw,
@@ -93,25 +93,70 @@ const roadmap = [
   { icon: TrendingUp, title: 'Simulasi skenario wilayah', text: 'Bandingkan indikator lintas waktu untuk merumuskan pertanyaan dan asumsi kebijakan yang lebih terarah.' },
 ];
 
-const mapRecords = provinces.map((region) => ({ code: region.code, name: region.name, value: idsdObservation(region.code, latestYear)?.value ?? null }));
-const mappedValues = mapRecords.flatMap((region) => region.value == null ? [] : [region.value]);
-const mapMin = Math.min(...mappedValues, 0);
-const mapMax = Math.max(...mappedValues, 1);
-const mapColors = Object.fromEntries(mapRecords.map((region) => [region.code, valueColor(region.value, mapMin, mapMax)]));
-
-function MapPreview() {
+function MapExperience() {
   const [selected, setSelected] = useState<string | null>(null);
+  const [mapYear, setMapYear] = useState(latestYear);
+  const mapRecords = useMemo(() => provinces.map((region) => ({ code: region.code, name: region.name, value: idsdObservation(region.code, mapYear)?.value ?? null })), [mapYear]);
   const selectedRegion = mapRecords.find((region) => region.code === selected);
+  const chartPoints = useMemo(() => idsdYears.slice(-5).map((year) => ({
+    year,
+    value: selected
+      ? idsdObservation(selected, year)?.value ?? null
+      : mean(provinces.flatMap((region) => {
+        const value = idsdObservation(region.code, year)?.value;
+        return value == null ? [] : [value];
+      })),
+  })), [selected]);
+  const chartValues = chartPoints.flatMap((point) => point.value == null ? [] : [point.value]);
+  const chartMin = Math.min(...chartValues, 0);
+  const chartMax = Math.max(...chartValues, 1);
+  const chartCoordinates = chartPoints.flatMap((point, index) => {
+    if (point.value == null) return [];
+    const x = chartPoints.length < 2 ? 50 : 12 + (index / (chartPoints.length - 1)) * 76;
+    const y = 80 - ((point.value - chartMin) / Math.max(0.01, chartMax - chartMin)) * 56;
+    return [`${x},${y}`];
+  }).join(' ');
+  const mapValues = mapRecords.flatMap((region) => region.value == null ? [] : [region.value]);
+  const mapMin = Math.min(...mapValues, 0);
+  const mapMax = Math.max(...mapValues, 1);
+  const mapColors = Object.fromEntries(mapRecords.map((region) => [region.code, valueColor(region.value, mapMin, mapMax)]));
+  const nationalAverage = mean(mapValues);
+  const chartLatest = chartPoints.at(-1)?.value ?? null;
+  const chartPrevious = chartPoints.at(-2)?.value ?? null;
+  const delta = chartLatest != null && chartPrevious != null ? chartLatest - chartPrevious : null;
+
   return (
-    <div className="showcase-preview-content showcase-map-preview">
-      <div className="showcase-preview-kicker"><MapPinned size={18} /> PETA TEMATIK · IDSD {latestYear}</div>
-      <h3>Data punya konteks wilayah.</h3>
-      <p className="showcase-preview-subtitle">Pilih satu wilayah pada peta untuk melihat nilai IDSD yang tersedia.</p>
-      <div className="showcase-live-map">
-        <DemoRegionMap regions={provinces} selected={selected} onSelect={setSelected} colors={mapColors} mapYear={latestYear} />
+    <section className="showcase-map-section public-container" id="peta-demo" aria-labelledby="map-heading" data-reveal>
+      <div className="showcase-map-heading">
+        <div><p className="showcase-section-kicker">JELAJAHI PETA INTERAKTIF</p><h2 id="map-heading">Lihat Indonesia <em>dari datanya.</em></h2><p>Pilih tahun, geser atau zoom peta, lalu sentuh wilayah untuk melihat nilai indikatornya.</p></div>
+        <label className="showcase-year-control">Tahun indikator<select aria-label="Tahun indikator peta" value={mapYear} onChange={(event) => setMapYear(Number(event.currentTarget.value))}>{[...idsdYears].reverse().map((year) => <option value={year} key={year}>{year}</option>)}</select></label>
       </div>
-      <p className="showcase-map-selection" aria-live="polite">{selectedRegion ? <><strong>{selectedRegion.name}</strong><span>{selectedRegion.value == null ? 'Nilai belum tersedia' : `${format(selectedRegion.value)} skor · ${latestYear}`}</span></> : `${mappedValues.length} provinsi memiliki nilai IDSD ${latestYear} · pilih peta untuk melihat detail`}</p>
-    </div>
+      <div className="showcase-map-grid">
+        <div className="showcase-live-map">
+          <DemoRegionMap regions={provinces} selected={selected} onSelect={setSelected} colors={mapColors} nationalOverview />
+        </div>
+        <aside className="showcase-map-insight" aria-live="polite">
+          <span className="showcase-map-insight-label">{selectedRegion ? 'WILAYAH TERPILIH' : 'RINGKASAN NASIONAL'}</span>
+          <h3>{selectedRegion?.name ?? 'Indonesia'}</h3>
+          <div className="showcase-map-score"><strong>{format(selectedRegion?.value ?? nationalAverage)}</strong><span>skor IDSD · {mapYear}</span></div>
+          <div className="showcase-map-chart-heading"><span>Perubahan antarwaktu</span><strong>{delta == null ? '—' : `${delta > 0 ? '+' : ''}${format(delta)}`}</strong></div>
+          <svg className="showcase-trend-chart" viewBox="0 0 100 100" role="img" aria-label={`${selectedRegion?.name ?? 'Rerata nasional'}: perubahan IDSD selama ${chartPoints.length} tahun`}>
+            {[24, 42, 60, 78].map((y) => <line key={y} x1="8" x2="92" y1={y} y2={y} />)}
+            <polyline points={chartCoordinates} />
+            {chartPoints.map((point, index) => {
+              if (point.value == null) return null;
+              const x = chartPoints.length < 2 ? 50 : 12 + (index / (chartPoints.length - 1)) * 76;
+              const y = 80 - ((point.value - chartMin) / Math.max(0.01, chartMax - chartMin)) * 56;
+              return <circle key={point.year} cx={x} cy={y} r="2.4" />;
+            })}
+          </svg>
+          <div className="showcase-chart-labels">{chartPoints.map((point) => <span key={point.year}><strong>{point.year}</strong><small>{format(point.value, 2)}</small></span>)}</div>
+          <p className="showcase-map-selection">{selectedRegion ? `Data ${selectedRegion.name}` : `${mapValues.length} provinsi memiliki data pada ${mapYear}`}</p>
+          {selected && <button className="showcase-map-reset" type="button" onClick={() => setSelected(null)}>Lihat ringkasan nasional <ArrowRight size={14} /></button>}
+        </aside>
+      </div>
+      <div className="showcase-map-caption"><span><i /> Batas administratif untuk eksplorasi statistik</span><span>Sumber data: IDSD · nilai kosong tidak dihitung sebagai nol</span></div>
+    </section>
   );
 }
 
@@ -190,11 +235,20 @@ function InnovationPreview({ active }: { active: string }) {
     );
   }
 
-  return <MapPreview />;
+  return <div className="showcase-preview-content"><div className="showcase-preview-kicker"><MapPinned size={18} /> PETA TEMATIK</div><h3>Mulai dari peta utama di atas.</h3><p className="showcase-preview-subtitle">Pilih tahun dan wilayah pada peta besar. Ringkasan serta grafik akan mengikuti pilihanmu.</p><a className="showcase-inline-link" href="#peta-demo">Kembali ke peta interaktif <ArrowUpRight size={16} /></a></div>;
 }
 
-export default function ShowcaseExperience() {
+const sectionLinks = [
+  { id: 'peta-demo', label: 'Peta' },
+  { id: 'inovasi', label: 'Inovasi' },
+  { id: 'news', label: 'Berita' },
+  { id: 'roadmap', label: 'Arah berikutnya' },
+  { id: 'bagikan', label: 'Bagikan' },
+];
+
+export default function ShowcaseExperience({ news }: { news: ReactNode }) {
   const [active, setActive] = useState(innovations[0].id);
+  const [activeSection, setActiveSection] = useState(sectionLinks[0].id);
   const [fullscreen, setFullscreen] = useState(false);
   const [qrFailed, setQrFailed] = useState(false);
   const [message, setMessage] = useState('');
@@ -206,6 +260,37 @@ export default function ShowcaseExperience() {
     const syncFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', syncFullscreen);
     return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  useEffect(() => {
+    const page = document.querySelector('.showcase-page');
+    const revealTargets = Array.from(document.querySelectorAll<HTMLElement>('.showcase-page [data-reveal], .showcase-news-wrap[data-reveal]'));
+    if (!page || !('IntersectionObserver' in window)) {
+      revealTargets.forEach((element) => element.classList.add('is-in-view'));
+      return;
+    }
+
+    page.classList.add('has-motion');
+    const revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-in-view');
+          revealObserver.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -7% 0px' });
+    revealTargets.forEach((element) => revealObserver.observe(element));
+
+    const sectionObserver = new IntersectionObserver((entries) => {
+      const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (visible[0]) setActiveSection(visible[0].target.id);
+    }, { rootMargin: '-22% 0px -68% 0px', threshold: 0 });
+    sectionLinks.forEach(({ id }) => {
+      const section = document.getElementById(id);
+      if (section) sectionObserver.observe(section);
+    });
+
+    return () => { revealObserver.disconnect(); sectionObserver.disconnect(); page.classList.remove('has-motion'); };
   }, []);
 
   async function toggleFullscreen() {
@@ -230,7 +315,7 @@ export default function ShowcaseExperience() {
     <div className="showcase-page">
       <section className="showcase-hero" aria-labelledby="showcase-title">
         <div className="showcase-grid-lines" aria-hidden="true" />
-        <div className="public-container showcase-hero-inner">
+        <div className="public-container showcase-hero-inner" data-reveal>
           <div className="showcase-hero-copy">
             <p className="showcase-eyebrow"><span /> MODE PAMERAN <b>·</b> DEMO INTERAKTIF</p>
             <h1 id="showcase-title">Satu platform.<br /><em>Banyak cara</em><br />memahami daerah.</h1>
@@ -256,7 +341,17 @@ export default function ShowcaseExperience() {
         <div className="public-container showcase-start-row"><span>GULIR UNTUK MENJELAJAHI</span><span aria-hidden="true">↓</span><div className="showcase-start-actions"><button onClick={() => { setActive(innovations[0].id); setMessage(''); document.getElementById('inovasi')?.scrollIntoView({ behavior: 'smooth' }); }}><RotateCcw size={15} />Ulangi tur</button><button onClick={() => void toggleFullscreen()}>{fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}{fullscreen ? 'Keluar layar penuh' : 'Layar penuh'}</button></div></div>
       </section>
 
-      <section className="showcase-features public-container" id="inovasi" aria-labelledby="innovation-heading">
+      <nav className="showcase-toc" aria-label="Jelajahi bagian Ruang Inovasi">
+        <div className="showcase-toc-inner public-container">
+          <span className="showcase-toc-label">JELAJAHI</span>
+          {sectionLinks.map((item, index) => <a key={item.id} href={`#${item.id}`} aria-current={activeSection === item.id ? 'location' : undefined}>{item.label}<span>0{index + 1}</span></a>)}
+          <div className="showcase-toc-progress" aria-hidden="true"><i style={{ width: `${((sectionLinks.findIndex((item) => item.id === activeSection) + 1) / sectionLinks.length) * 100}%` }} /></div>
+        </div>
+      </nav>
+
+      <MapExperience />
+
+      <section className="showcase-features public-container" id="inovasi" aria-labelledby="innovation-heading" data-reveal>
         <div className="showcase-section-heading">
           <div><p className="showcase-section-kicker">PLATFORM YANG BISA DICOBA</p><h2 id="innovation-heading">Empat pintu masuk.<br /><em>Satu pemahaman yang utuh.</em></h2></div>
           <p>Pilih fitur untuk melihat cara kerjanya. Tombol di setiap panel membuka fitur sebenarnya di portal.</p>
@@ -283,14 +378,16 @@ export default function ShowcaseExperience() {
         {message && <p className="showcase-status-message" role="status">{message}</p>}
       </section>
 
-      <section className="showcase-roadmap" aria-labelledby="roadmap-heading">
+      <div className="showcase-news-wrap" data-reveal>{news}</div>
+
+      <section className="showcase-roadmap" id="roadmap" aria-labelledby="roadmap-heading" data-reveal>
         <div className="public-container">
           <div className="showcase-roadmap-heading"><div><p className="showcase-section-kicker">INOVASI BERKELANJUTAN</p><h2 id="roadmap-heading">Ruang ini terus <em>bertumbuh.</em></h2></div><p>Berikut arah pengembangan yang bisa dibahas bersama. Semua masih berupa gagasan, belum menjadi fitur aktif PRPDN.</p></div>
           <div className="showcase-roadmap-grid">{roadmap.map((idea, index) => { const Icon = idea.icon; return <article className="showcase-roadmap-card" key={idea.title}><div className="showcase-roadmap-card-top"><span>ARAH PENGEMBANGAN · 0{index + 1}</span><Icon size={21} /></div><h3>{idea.title}</h3><p>{idea.text}</p><span className="showcase-idea-label">GAGASAN · BELUM TERSEDIA</span></article>; })}</div>
         </div>
       </section>
 
-      <section className="showcase-share public-container" aria-labelledby="share-heading">
+      <section className="showcase-share public-container" id="bagikan" aria-labelledby="share-heading" data-reveal>
         <div className="showcase-share-copy"><p className="showcase-section-kicker">LANJUTKAN SETELAH PAMERAN</p><h2 id="share-heading">Bawa pulang <em>temuannya.</em></h2><p>Pindai kode untuk membuka Ruang Inovasi di ponsel, lalu lanjutkan eksplorasi data wilayah.</p><button className="showcase-copy-link" onClick={() => void copyLink()} type="button"><Copy size={16} /> Salin tautan demo</button><span>prpdn.vercel.app/showcase</span></div>
         <div className="showcase-qr-card"><Image src={qrUrl} alt="Kode QR untuk membuka Ruang Inovasi PRPDN" width={176} height={176} unoptimized onError={() => setQrFailed(true)} />{qrFailed ? <div className="showcase-qr-fallback"><strong>Kode QR tidak termuat</strong><small>Buka prpdn.vercel.app/showcase atau salin tautan demo.</small></div> : <div><strong>PRPDN · RUANG INOVASI</strong><small>Demo publik · akses tanpa akun</small></div>}</div>
       </section>
