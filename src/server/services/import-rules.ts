@@ -6,9 +6,9 @@ import {HttpError} from '../access';
 import {db} from '../db';
 type Client=Prisma.TransactionClient;
 export async function references(client:Client=db()){
- const [regions,years,pillars,indicators,observations]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,metadata:true}}),client.year.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({select:{dataset:true,regionCode:true,sourceCode:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}})]);
+ const [regions,regionCodes,years,pillars,indicators,observations]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,metadata:true}}),client.regionCode.findMany({select:{system:true,code:true,regionCode:true,verified:true}}),client.year.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({select:{dataset:true,regionCode:true,sourceCode:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}})]);
  const existingKeys=new Map<string,number>();for(const row of observations){const key=identity(row);existingKeys.set(key,(existingKeys.get(key)||0)+1);}
- return {regions,years,pillars,indicators,observations,existingKeys};
+ return {regions,regionCodes,years,pillars,indicators,observations,existingKeys};
 }
 type References=Awaited<ReturnType<typeof references>>;
 const text=(value:unknown)=>value===null||value===undefined?'':String(value).trim();
@@ -18,9 +18,9 @@ export function validateMapping(mapping:Mapping,columns:string[],dataset:Transfe
  if(Object.keys(mapping).some(k=>!datasetFields(dataset).includes(k as keyof Mapping))||selected.some(c=>!columns.includes(c))||new Set(selected).size!==selected.length||requiredFields(dataset).some(f=>!mapping[f]))throw new HttpError(422,'Petakan field wajib ke kolom sumber yang berbeda dan tersedia.');
 }
 export function identity(row:{dataset:string;code?:string;regionCode?:string|null;sourceCode?:string|null;year:number|null;period:string|null;pillarId:number|null;indicator:string|null;unit:string|null;category:string|null}){
- return createHash('sha256').update(JSON.stringify([row.dataset,row.code??row.regionCode??row.sourceCode,row.year,row.period,row.pillarId,row.indicator,row.unit,row.dataset==='rpjmd'?row.category:null])).digest('hex');
+ return createHash('sha256').update(JSON.stringify([row.dataset,row.regionCode??row.code??row.sourceCode,row.year,row.period,row.pillarId,row.indicator,row.unit,row.dataset==='rpjmd'?row.category:null])).digest('hex');
 }
-export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDataset,refs:References){
+export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDataset,refs:References,codeSystem:'BPS'|'KEMENDAGRI'='KEMENDAGRI'){
  const get=(field:keyof Mapping)=>text(raw[mapping[field]||'']);
  const findings:Finding[]=[];
  const issue=(severity:Finding['severity'],code:string,message:string)=>findings.push({severity,code,message});
@@ -32,8 +32,9 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
   if(decimal.decimalPlaces()>10){issue('WARNING','PRECISION',`${field}: dibulatkan ke 10 digit desimal sesuai presisi database; angka asli tetap disimpan.`);return decimal.toDecimalPlaces(10).toFixed();}
   return decimal.toFixed();
  };
- const code=get('code'),region=refs.regions.find(r=>r.code===code);
- if(!region)issue('ERROR','REGION','Kode wilayah tidak ditemukan. Nama tidak dipakai untuk menebak kode.');
+ const code=get('code'),matched=refs.regionCodes.find(r=>r.system===codeSystem&&r.code===code),region=matched?refs.regions.find(r=>r.code===matched.regionCode):undefined;
+ if(!region)issue('ERROR','REGION',`Kode ${codeSystem} tidak ditemukan pada tabel padanan terverifikasi. Nama tidak dipakai untuk menebak kode.`);
+ if(matched&&!matched.verified)issue('WARNING','REGION_MAPPING','Padanan kode wilayah belum diverifikasi.');
  const sourceName=get('name');
  if(region&&sourceName){const metadata=region.metadata as Record<string,unknown>;if(![region.name,metadata.name].some(n=>canonicalName(text(n))===canonicalName(sourceName)))issue('ERROR','REGION_NAME','Nama sumber berbeda dari nama untuk kode wilayah ini. Konfirmasikan lalu koreksi kode atau nama.');}
  if(region&&!['idsd','idsd-pillar'].includes(dataset)&&region.level!=='PROV')issue('ERROR','LEVEL','Dataset ini mendukung tingkat provinsi.');
@@ -54,10 +55,10 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
  if(['kfd','eppd'].includes(dataset)&&!category)issue('WARNING','CATEGORY','Kategori belum terisi.');
  let period:string|null=null;
  if(dataset==='poverty'){period=['Maret','September'].find(p=>p.toLowerCase()===get('period').toLowerCase())??null;if(!period)issue('ERROR','PERIOD','Periode kemiskinan harus Maret atau September.');}
- const normalized:Normalized={dataset,code,name:sourceName||region?.name||'',year,yearId:yearRef?.id??null,value,endValue,pillarId,indicator,unit,period,category,population,povertyLine};
+ const normalized:Normalized={dataset,code,regionCode:region?.code??null,name:sourceName||region?.name||'',year,yearId:yearRef?.id??null,value,endValue,pillarId,indicator,unit,period,category,population,povertyLine};
  for(const [field,max] of [['name',191],['indicator',191],['unit',100],['category',100]] as const)if(text(normalized[field]).length>max)issue('ERROR','LENGTH',`${field}: maksimum ${max} karakter.`);
  const key=identity(normalized);
  const existing=refs.existingKeys.get(key);
- if(existing)issue('ERROR','DB_CONFLICT',`Identitas observasi sudah ada (${existing} record). Import tidak menimpa atau menggandakan data.`);
+ if(existing)issue('WARNING','DB_CONFLICT',`Identitas sudah ada (${existing} record). Jika diterima, data dengan identitas yang sama akan diperbarui.`);
  return {normalized,findings,key};
 }

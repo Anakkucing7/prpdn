@@ -201,7 +201,21 @@ model Region {
   version       Int      @default(1)
   updatedAt     DateTime @updatedAt
   observations  Observation[]
+  codes         RegionCode[]
   @@index([level, provinceCode])
+}
+
+model RegionCode {
+  id         String   @id @default(cuid()) @db.VarChar(191)
+  system     String   @db.VarChar(20)
+  code       String   @db.VarChar(20)
+  regionCode String   @db.VarChar(10)
+  region     Region   @relation(fields: [regionCode], references: [code], onDelete: Restrict)
+  source     String   @db.VarChar(191)
+  verified   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  @@unique([system, code])
+  @@index([regionCode])
 }
 
 model Pillar {
@@ -259,6 +273,8 @@ model ImportBatch {
   sheet        String   @db.VarChar(80)
   columns      Json
   mapping      Json
+  changeMode   String   @default("REVIEW") @db.VarChar(16)
+  codeSystem   String   @default("KEMENDAGRI") @db.VarChar(20)
   status       String   @default("PREVIEW") @db.VarChar(24)
   version      Int      @default(1)
   creatorId    String   @db.VarChar(191)

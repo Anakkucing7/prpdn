@@ -13,9 +13,9 @@ export function suggestedMapping(columns:string[],dataset:TransferDataset):Mappi
  return Object.fromEntries(datasetFields(dataset).flatMap(field=>{const found=aliases[field].map(a=>columns.find(c=>c.toLowerCase()===a.toLowerCase())).find(Boolean);return found?[[field,found]]:[]}));
 }
 export type Finding={severity:'ERROR'|'WARNING';code:string;message:string};
-export type Normalized={dataset:TransferDataset;code:string;name:string;year:number;yearId:number|null;value:string|null;endValue:string|null;pillarId:number|null;indicator:string|null;unit:string;period:string|null;category:string|null;population:string|null;povertyLine:string|null};
+export type Normalized={dataset:TransferDataset;code:string;regionCode:string|null;name:string;year:number;yearId:number|null;value:string|null;endValue:string|null;pillarId:number|null;indicator:string|null;unit:string;period:string|null;category:string|null;population:string|null;povertyLine:string|null};
 export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
-export type BatchSummary={id:string;filename:string;dataset:TransferDataset;sheet:string;status:string;version:number;createdAt:string;approvedAt:string|null;approvedBy:string|null;creator:{name:string};counts:{total:number;valid:number;warning:number;error:number;accepted:number;rejected:number;pending:number}};
+export type BatchSummary={id:string;filename:string;dataset:TransferDataset;sheet:string;changeMode:string;codeSystem:string;status:string;version:number;createdAt:string;approvedAt:string|null;approvedBy:string|null;creator:{name:string};counts:{total:number;valid:number;warning:number;error:number;accepted:number;rejected:number;pending:number}};
 export type BatchDetail=BatchSummary&{columns:string[];mapping:Mapping;rows:StagedRow[];total:number;page:number;size:number};
 export const sqlColumns=['id','dataset','sourceSheet','sourceRow','sourceFile','sourceCode','regionCode','sourceName','year','period','pillarId','indicator','unit','value','endValue','category','raw','issues','metadata'] as const;
 export const sqlPrefix=`INSERT INTO \`Observation\` (${sqlColumns.map(c=>`\`${c}\``).join(',')}) VALUES (`;
