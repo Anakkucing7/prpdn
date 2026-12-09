@@ -18,6 +18,7 @@ import {
 
 const links = [
   ['/', 'Beranda'],
+  ['/showcase', 'Ruang Inovasi'],
   ['/#data', 'Data & Indikator'],
   ['/#peta', 'Peta Interaktif'],
   ['/#perbandingan', 'Analisis Wilayah'],
@@ -34,6 +35,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
   const [activeHref, setActiveHref] = useState('/');
   const pathname = usePathname();
   const authPage = ['/login', '/register'].includes(pathname.replace(/\/+$/, ''));
+  const showcasePage = pathname === '/showcase';
   const homePage = pathname === '/';
 
   useEffect(() => {
@@ -88,44 +90,42 @@ export default function PublicShell({ children }: { children: React.ReactNode })
   );
 
   return (
-    <div className={`public-site ${homePage ? 'is-home-page' : ''}`}>
+    <div className={`public-site ${homePage ? 'is-home-page' : ''} ${showcasePage ? 'is-showcase-page' : ''}`}>
       <a href="#main-content" className="skip-link">
         Lewati ke konten utama
       </a>
 
       {/* The home header retains its navy surface while scrolling. */}
-      <header className={`public-header ${authPage || pathname.startsWith('/news') ? 'is-auth-page' : scrolled ? 'is-scrolled' : 'is-top'}`}>
+      <header className={`public-header ${showcasePage ? 'is-showcase-header' : authPage || pathname.startsWith('/news') ? 'is-auth-page' : scrolled ? 'is-scrolled' : 'is-top'}`}>
         <div className="public-container public-header-inner">
           <Link className="public-brand" href="/" aria-label="PRPDN Beranda">
             <Image src={homePage ? '/brin-logo-white.svg' : '/brin-logo.svg'} alt="Badan Riset dan Inovasi Nasional" width={homePage ? 126 : 94} height={homePage ? 49 : 36} priority />
             {homePage && <span className="public-home-brand-copy"><strong>PRPDN</strong><small>Data pembangunan daerah</small></span>}
           </Link>
 
-          <nav className="public-desktop-nav" aria-label="Navigasi publik">
-            {navigation}
-          </nav>
+          {showcasePage ? <div className="showcase-header-label"><strong>Ruang Inovasi</strong><span>Demo interaktif PRPDN</span></div> : <nav className="public-desktop-nav" aria-label="Navigasi publik">{navigation}</nav>}
 
           <div className="public-nav-actions">
-            {homePage && (
+            {showcasePage ? <Link className="showcase-exit-link" href="/">Keluar dari demo <ArrowRight size={15} aria-hidden="true" /></Link> : homePage && (
               <Link className="public-search-link" href="#peta" aria-label="Buka pencarian wilayah">
                 <Search size={20} aria-hidden="true" />
               </Link>
             )}
-            {checkingSession ? <span className="public-signin-link" role="status">Memeriksa sesi…</span> : <Link
+            {!showcasePage && (checkingSession ? <span className="public-signin-link" role="status">Memeriksa sesi…</span> : <Link
               className="public-signin-link"
               href={account || sessionError ? '/admin/' : '/login'}
               aria-current={pathname === '/login' ? 'page' : undefined}
             >
               {account ? 'Akun saya' : sessionError ? 'Periksa sesi akun' : 'Masuk'}
-            </Link>}
-            {!checkingSession && !sessionError && <Button asChild size="sm" className="public-register-btn">
+            </Link>)}
+            {!showcasePage && !checkingSession && !sessionError && <Button asChild size="sm" className="public-register-btn">
               <Link href={account ? '/admin/' : '/register'}>
                 <span>{account ? 'Ruang kerja' : 'Daftar'}</span>
                 <ArrowRight size={14} aria-hidden="true" />
               </Link>
             </Button>}
 
-            <Sheet open={open} onOpenChange={setOpen}>
+            {!showcasePage && <Sheet open={open} onOpenChange={setOpen}>
               <SheetTrigger asChild>
                 <Button
                   className="public-mobile-trigger"
@@ -159,7 +159,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
                   </Button>}
                 </nav>
               </SheetContent>
-            </Sheet>
+            </Sheet>}
           </div>
         </div>
       </header>
@@ -191,6 +191,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
               <h2>Navigasi Halaman</h2>
               <ul>
                 <li><Link href="/">Beranda</Link></li>
+                <li><Link href="/showcase">Ruang Inovasi</Link></li>
                 <li><Link href="/#data">Data & Indikator</Link></li>
                 <li><Link href="/#peta">Peta Interaktif</Link></li>
                 <li><Link href="/#perbandingan">Analisis Wilayah</Link></li>
