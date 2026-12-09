@@ -5,10 +5,17 @@ import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type 
 import {HttpError} from '../access';
 import {db} from '../db';
 type Client=Prisma.TransactionClient;
-export async function references(client:Client=db()){
- const [regions,regionCodes,years,pillars,indicators,observations]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,metadata:true}}),client.regionCode.findMany({select:{system:true,code:true,regionCode:true,verified:true}}),client.year.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({select:{dataset:true,regionCode:true,sourceCode:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}})]);
+export async function references(client:Client=db(),dataset?:string){
+ const [regions,regionCodes,years,dimensionYears,pillars,indicators,unmatched]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,metadata:true}}),client.regionCode.findMany({select:{system:true,code:true,regionCode:true,verified:true}}),client.year.findMany(),client.dimTime.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({where:{regionCode:null,...(dataset?{dataset}:{})},select:{dataset:true,regionCode:true,sourceCode:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}})]);
+ const factTables:[string,string][]=[['factTotalIdsdProvince','idsd'],['factTotalIdsdMunicipality','idsd'],['factPillarScoreProvince','idsd-pillar'],['factPillarScoreMunicipality','idsd-pillar'],['factKfdProvince','kfd'],['factKfdMunicipality','kfd'],['factEppdProvince','eppd'],['factEppdMunicipality','eppd'],['factPovertyProvince','poverty'],['factPovertyMunicipality','poverty'],['factRpjmdProvince','rpjmd']];
+ const factClient=client as unknown as Record<string,{findMany():Promise<Record<string,unknown>[]>}>;
+ const factRows=await Promise.all(factTables.filter(([,owner])=>!dataset||owner===dataset).map(([model])=>factClient[model].findMany()));
+ const activeTables=factTables.filter(([,owner])=>!dataset||owner===dataset);
+ type ReferenceObservation={id:string;dataset:string;regionCode:string|null;sourceCode:string|null;year:number|null;period:string|null;pillarId:number|null;indicator:string|null;unit:string|null;category:string|null;value:unknown;endValue:unknown};
+ const observations=[...factRows.flatMap((rows,i)=>rows.map(row=>({...row,dataset:activeTables[i][1],regionCode:(row.provinceCode??row.municipalityCode??null) as string|null}))),...unmatched] as unknown as ReferenceObservation[];
+ const knownYears=new Map<number,{id:number|null;year:number;sequence:number|null;sourceRow:number|null;provenance:string|null}>(years.map(y=>[y.year,{id:y.id,year:y.year,sequence:y.sequence,sourceRow:y.sourceRow,provenance:y.provenance}]));for(const y of dimensionYears)if(!knownYears.has(y.year))knownYears.set(y.year,{id:null,year:y.year,sequence:y.rpjmdYear,sourceRow:null,provenance:'dim_waktu'});
  const existingKeys=new Map<string,number>();for(const row of observations){const key=identity(row);existingKeys.set(key,(existingKeys.get(key)||0)+1);}
- return {regions,regionCodes,years,pillars,indicators,observations,existingKeys};
+ return {regions,regionCodes,years:[...knownYears.values()],pillars,indicators,observations,existingKeys};
 }
 type References=Awaited<ReturnType<typeof references>>;
 const text=(value:unknown)=>value===null||value===undefined?'':String(value).trim();
@@ -37,7 +44,7 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
  if(matched&&!matched.verified)issue('WARNING','REGION_MAPPING','Padanan kode wilayah belum diverifikasi.');
  const sourceName=get('name');
  if(region&&sourceName){const metadata=region.metadata as Record<string,unknown>;if(![region.name,metadata.name].some(n=>canonicalName(text(n))===canonicalName(sourceName)))issue('ERROR','REGION_NAME','Nama sumber berbeda dari nama untuk kode wilayah ini. Konfirmasikan lalu koreksi kode atau nama.');}
- if(region&&!['idsd','idsd-pillar'].includes(dataset)&&region.level!=='PROV')issue('ERROR','LEVEL','Dataset ini mendukung tingkat provinsi.');
+ if(region&&dataset==='rpjmd'&&region.level!=='PROV')issue('ERROR','LEVEL','Dataset RPJMD pada skema acuan hanya mendukung tingkat provinsi.');
  const yearText=get('year'),yearRef=refs.years.find(y=>String(y.year)===yearText||String(y.id)===yearText),year=yearRef?.year??Number(yearText);
  if(!/^\d{4}$/.test(String(year))||!yearRef)issue('ERROR','YEAR','Tahun harus tersedia pada Master Tahun; tambahkan master sebelum import.');
  const value=numeric('value',true),endValue=numeric('endValue'),population=numeric('population'),povertyLine=numeric('povertyLine');

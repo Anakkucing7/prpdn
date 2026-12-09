@@ -2,6 +2,7 @@ import { db } from '@/server/db';
 import { authorize, HttpError } from '@/server/access';
 import { redirect } from 'next/navigation';
 import ComparisonPage, { type ComparisonRecord, type ComparisonRegion } from '@/components/data/comparison-page';
+import {readFactRows} from '@/server/services/fact-read';
 
 export const metadata = { title: 'Perbandingan Data' };
 
@@ -13,11 +14,7 @@ export default async function Page() {
     throw error;
   }
   const [records, regions] = await Promise.all([
-    db().observation.findMany({
-      where: { dataset: { in: ['idsd', 'kfd', 'poverty', 'eppd'] }, regionCode: { not: null }, year: { not: null } },
-      select: { dataset: true, regionCode: true, year: true, period: true, value: true },
-      orderBy: [{ year: 'asc' }, { period: 'asc' }],
-    }),
+    Promise.all(['idsd','kfd','poverty','eppd'].map(readFactRows)).then(rows=>rows.flat()),
     db().region.findMany({ where: { active: true }, select: { code: true, name: true, level: true, provinceCode: true }, orderBy: { name: 'asc' } }),
   ]);
   const cleanRecords: ComparisonRecord[] = records.flatMap(row => row.regionCode && row.year !== null && row.value !== null ? [{

@@ -8,6 +8,7 @@ import {datasets,type TransferDataset,type Mapping,type TransferRow,type Finding
 import {identity,normalize,references,validateMapping} from './import-rules';
 import type {ParsedFile} from './import-files';
 import {permitted,type Permissions} from '@/lib/permissions';
+import {randomUUID} from 'node:crypto';
 
 export type Actor=User&{role:{permissions:Prisma.JsonValue}};
 export function datasetPermission(actor:Actor,dataset:string,action:'view'|'manage'){
@@ -30,7 +31,7 @@ export async function stageFile(file:ParsedFile,datasetInput:unknown,mappingInpu
  let mapping=mappingSchema.parse(mappingInput) as Mapping;
  if(file.sql){mapping={code:'code',name:'name',year:'year',value:'value',...(dataset==='idsd-pillar'?{pillarId:'pillarId'}:{}),...(dataset==='rpjmd'?{indicator:'indicator',unit:'unit',category:'category',endValue:'endValue'}:{}),...(dataset==='poverty'?{period:'period'}:{}),...(['kfd','eppd'].includes(dataset)?{category:'category'}:{})};}
  else validateMapping(mapping,file.columns,dataset);
- const refs=await references();
+ const refs=await references(db(),dataset);
  const prepared=file.rows.map(row=>{const source=file.sql?sqlRow(row.data):row.data;return {...row,source,...normalize(source,mapping,dataset,refs,codeSystem)};});
  const counts=new Map<string,number>();for(const row of prepared)counts.set(row.key,(counts.get(row.key)||0)+1);
  for(const row of prepared)if(counts.get(row.key)!>1)row.findings.push({severity:'ERROR',code:'DUPLICATE',message:'Identitas berulang dalam batch. Koreksi kunci atau tolak baris duplikat sebelum persetujuan.'});
@@ -74,7 +75,7 @@ export async function reviewRow(id:string,input:unknown,actor:Actor){
   const batch=await tx.importBatch.update({where:{id,version:payload.batchVersion,status:{in:['REVIEW','READY']}},data:{version:{increment:1}}});
   const row=await tx.importRow.findUnique({where:{id:payload.rowId}});if(!row||row.batchId!==id)throw new HttpError(404,'Baris tidak ditemukan.');
   const corrected=payload.corrected??row.corrected??row.original;
-    const {normalized,findings}=normalize(corrected as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,await references(tx),batch.codeSystem as 'BPS'|'KEMENDAGRI');
+    const {normalized,findings}=normalize(corrected as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,await references(tx,batch.dataset),batch.codeSystem as 'BPS'|'KEMENDAGRI');
   if(payload.decision==='ACCEPT'&&findings.some(f=>f.severity==='ERROR'))throw new HttpError(422,'Koreksi kesalahan sebelum menerima baris.');
   if((payload.decision==='REJECT'||payload.corrected||findings.length)&&!payload.reviewNote)throw new HttpError(422,'Catatan tinjauan wajib untuk penolakan, koreksi, atau peringatan.');
   await tx.importRow.update({where:{id:row.id,version:payload.version},data:{corrected:auditJson(corrected),normalized:auditJson(normalized),findings:auditJson(findings),status:status(findings),decision:payload.decision,reviewNote:payload.reviewNote,reviewedBy:actor.id,reviewedAt:new Date(),version:{increment:1}}});
@@ -92,7 +93,7 @@ export async function reviewRows(id:string,input:unknown,actor:Actor){
   const batch=await tx.importBatch.update({where:{id,version:payload.batchVersion,status:{in:['REVIEW','READY']}},data:{version:{increment:1}}});
   const rows=await tx.importRow.findMany({where:{batchId:id,id:{in:payload.rowIds}}});
   if(rows.length!==payload.rowIds.length)throw new HttpError(404,'Sebagian baris tidak ditemukan dalam batch ini.');
-  const refs=await references(tx),note=payload.decision==='ACCEPT'?'Diterima melalui tinjauan massal.':payload.decision==='REJECT'?'Ditolak melalui tinjauan massal.':'';
+  const refs=await references(tx,batch.dataset),note=payload.decision==='ACCEPT'?'Diterima melalui tinjauan massal.':payload.decision==='REJECT'?'Ditolak melalui tinjauan massal.':'';
   const updates=[] as {id:string;corrected:unknown;normalized:unknown;findings:unknown;status:string}[];
   for(const row of rows){
    const corrected=row.corrected??row.original;
@@ -118,7 +119,7 @@ export async function finishBatch(id:string,input:unknown,actor:Actor){
   const rows=await tx.importRow.findMany({where:{batchId:id},orderBy:{rowNumber:'asc'}});
   if(payload.action==='COMMIT'){
    if(rows.some(r=>r.decision==='PENDING')||!rows.some(r=>r.decision==='ACCEPT'))throw new HttpError(409,'Semua baris harus ditinjau dan minimal satu diterima.');
-   const refs=await references(tx),keys=new Set<string>();
+   const refs=await references(tx,batch.dataset),keys=new Set<string>();
    const records:Prisma.ObservationCreateManyInput[]=[];
    for(const row of rows.filter(r=>r.decision==='ACCEPT')){
     const {normalized:n,findings,key}=normalize((row.corrected??row.original) as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,refs,batch.codeSystem as 'BPS'|'KEMENDAGRI');
@@ -127,20 +128,43 @@ export async function finishBatch(id:string,input:unknown,actor:Actor){
     keys.add(key);
     const original=row.original as Record<string,unknown>;
     const supplemental=batch.filename.toLowerCase().endsWith('.sql')&&typeof original.raw==='string'?JSON.parse(original.raw):{};
-    records.push({dataset:n.dataset,sourceSheet:batch.sheet==='PRPDN'?String(original.sourceSheet).slice(0,80):batch.sheet,sourceRow:row.rowNumber,sourceFile:batch.filename,sourceCode:n.code,regionCode:n.regionCode,sourceName:n.name,year:n.year,yearId:n.yearId,pillarId:n.pillarId,period:n.period,indicator:n.indicator,unit:n.unit,value:n.value,endValue:n.endValue,category:n.category,raw:auditJson({...supplemental,...row.original as object,...(n.population!==null?{jumlah_penduduk_miskin:Number(n.population)}:{}),...(n.povertyLine!==null?{garis_kemiskinan:Number(n.povertyLine)}:{})}),issues:auditJson(findings.map(f=>f.message)),metadata:{reviewer:row.reviewedBy,reviewNote:row.reviewNote,importRow:row.id,codeSystem:batch.codeSystem},importKey:key,batchId:id});
+    records.push({id:randomUUID(),dataset:n.dataset,sourceSheet:batch.sheet==='PRPDN'?String(original.sourceSheet).slice(0,80):batch.sheet,sourceRow:row.rowNumber,sourceFile:batch.filename,sourceCode:n.code,regionCode:n.regionCode,sourceName:n.name,year:n.year,yearId:n.yearId,pillarId:n.pillarId,period:n.period,indicator:n.indicator,unit:n.unit,value:n.value,endValue:n.endValue,category:n.category,raw:auditJson({...supplemental,...row.original as object,...(n.population!==null?{jumlah_penduduk_miskin:Number(n.population)}:{}),...(n.povertyLine!==null?{garis_kemiskinan:Number(n.povertyLine)}:{})}),issues:auditJson(findings.map(f=>f.message)),metadata:{reviewer:row.reviewedBy,reviewNote:row.reviewNote,importRow:row.id,codeSystem:batch.codeSystem},importKey:key,batchId:id});
    }
    const existingByKey=new Map<string,typeof refs.observations>();
    for(const observation of refs.observations){const key=identity(observation);existingByKey.set(key,[...(existingByKey.get(key)??[]),observation]);}
    const inserts:Prisma.ObservationCreateManyInput[]=[];
+   const stored:Prisma.ObservationCreateManyInput[]=[];
    for(const record of records){
     const matches=existingByKey.get(record.importKey!)??[];
     if(matches.length>1)throw new HttpError(409,'Ada beberapa record lama dengan identitas yang sama. Rapikan data lama sebelum mengganti; tidak ada record yang disimpan.');
     if(matches[0]){
      const {id: _id,createdAt: _createdAt,updatedAt: _updatedAt,...data}=record;
      await tx.observation.update({where:{id:matches[0].id},data:data as Prisma.ObservationUncheckedUpdateInput});
-    }else inserts.push(record);
+     stored.push({...record,id:matches[0].id});
+    }else {inserts.push(record);stored.push(record);}
    }
    for(let i=0;i<inserts.length;i+=250)await tx.observation.createMany({data:inserts.slice(i,i+250)});
+   const delegates:Record<string,string>={
+    'idsd:PROV':'factTotalIdsdProvince','idsd:KAB':'factTotalIdsdMunicipality',
+    'idsd-pillar:PROV':'factPillarScoreProvince','idsd-pillar:KAB':'factPillarScoreMunicipality',
+    'kfd:PROV':'factKfdProvince','eppd:PROV':'factEppdProvince','poverty:PROV':'factPovertyProvince','rpjmd:PROV':'factRpjmdProvince',
+   };
+   const factClient=tx as unknown as Record<string,{deleteMany(args:unknown):Promise<unknown>;createMany(args:unknown):Promise<unknown>}>;
+   const factRows=new Map<string,Record<string,unknown>[]>();
+   for(const record of stored){
+    const region=refs.regions.find(r=>r.code===record.regionCode);if(!region)throw new HttpError(409,'Dimensi wilayah belum tersedia; tidak ada record yang ditulis.');
+    const level=region.level==='PROV'?'PROV':'KAB',delegate=delegates[`${record.dataset}:${level}`];
+    if(!delegate)throw new HttpError(422,`Dataset ${record.dataset} belum memiliki tabel fakta untuk tingkat ${level}.`);
+    const common={id:record.id,observationId:record.id,year:record.year,sourceCode:record.sourceCode,sourceName:record.sourceName,value:record.value,unit:record.unit,sourceSheet:record.sourceSheet,sourceRow:record.sourceRow,sourceFile:record.sourceFile,raw:record.raw,issues:record.issues,metadata:record.metadata,importKey:record.importKey,batchId:record.batchId,createdAt:new Date(),updatedAt:new Date()};
+    const regionKey=level==='PROV'?{provinceCode:record.regionCode}:{municipalityCode:record.regionCode};
+    const extra=record.dataset==='idsd-pillar'?{pillarId:record.pillarId}:record.dataset==='poverty'?{period:record.period,population:(record.raw as Record<string,unknown>).jumlah_penduduk_miskin??null,povertyLine:(record.raw as Record<string,unknown>).garis_kemiskinan??null}:record.dataset==='rpjmd'?{indicator:record.indicator,endValue:record.endValue,category:record.category}:['kfd','eppd'].includes(record.dataset)?{category:record.category}:{};
+    factRows.set(delegate,[...(factRows.get(delegate)??[]),{...common,...regionKey,...extra}]);
+   }
+   for(const [delegate,data] of factRows){
+    const ids=data.map(r=>r.observationId);
+    await factClient[delegate].deleteMany({where:{observationId:{in:ids}}});
+    await factClient[delegate].createMany({data});
+   }
   }
   const result=await tx.importBatch.update({where:{id},data:{status:payload.action==='COMMIT'?'COMPLETED':'REJECTED',approvedBy:actor.id,approvedAt:new Date()}});
   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:payload.action==='COMMIT'?'IMPORT_COMMITTED':'IMPORT_REJECTED',module:'validation',entity:id,after:{status:result.status,accepted:rows.filter(r=>r.decision==='ACCEPT').length,rejected:rows.filter(r=>r.decision==='REJECT').length,note:payload.note}}});

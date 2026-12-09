@@ -306,3 +306,364 @@ model ImportRow {
   @@unique([batchId, rowNumber])
   @@index([batchId, status, decision])
 }
+
+// Star-schema dimensions. Region remains the operational boundary/map master;
+// these dimensions hold names and identifiers as reported by each authority.
+model DimProvince {
+  codeDagri       String @id @db.VarChar(10)
+  codeBps         String? @unique @db.VarChar(10)
+  nameDagri       String @db.VarChar(120)
+  nameBps         String? @db.VarChar(120)
+  regionName      String? @db.VarChar(50)
+  active          Boolean @default(true)
+  municipalities  DimMunicipality[]
+  factsTotalIdsd  FactTotalIdsdProvince[]
+  factsPillar      FactPillarScoreProvince[]
+  factsKfd         FactKfdProvince[]
+  factsEppd        FactEppdProvince[]
+  factsPoverty     FactPovertyProvince[]
+  factsRpjmd       FactRpjmdProvince[]
+  @@map("dim_provinsi")
+}
+
+model DimMunicipality {
+  codeDagri       String @id @db.VarChar(10)
+  codeBps         String? @unique @db.VarChar(10)
+  codeDagriDotted String? @db.VarChar(10)
+  nameDagri       String @db.VarChar(120)
+  nameBps         String? @db.VarChar(120)
+  provinceCode    String @db.VarChar(10)
+  province        DimProvince @relation(fields: [provinceCode], references: [codeDagri], onDelete: Restrict)
+  regionName      String? @db.VarChar(50)
+  type            String @db.VarChar(8)
+  active          Boolean @default(true)
+  factsTotalIdsd  FactTotalIdsdMunicipality[]
+  factsPillar      FactPillarScoreMunicipality[]
+  factsKfd         FactKfdMunicipality[]
+  factsEppd        FactEppdMunicipality[]
+  factsPoverty     FactPovertyMunicipality[]
+  @@index([provinceCode, type])
+  @@map("dim_kabkota")
+}
+
+model DimTime {
+  year        Int @id
+  rpjmdYear   Int?
+  factsTotalIdsdProvince FactTotalIdsdProvince[]
+  factsPillarProvince FactPillarScoreProvince[]
+  factsKfdProvince FactKfdProvince[]
+  factsEppdProvince FactEppdProvince[]
+  factsPovertyProvince FactPovertyProvince[]
+  factsRpjmdProvince FactRpjmdProvince[]
+  factsTotalIdsdMunicipality FactTotalIdsdMunicipality[]
+  factsPillarMunicipality FactPillarScoreMunicipality[]
+  factsKfdMunicipality FactKfdMunicipality[]
+  factsEppdMunicipality FactEppdMunicipality[]
+  factsPovertyMunicipality FactPovertyMunicipality[]
+  @@map("dim_waktu")
+}
+
+model DimPillarIdsd {
+  id            Int @id
+  code          String @db.VarChar(5)
+  name          String @db.VarChar(100)
+  componentCode String @db.VarChar(5)
+  componentName String @db.VarChar(100)
+  provinceFacts FactPillarScoreProvince[]
+  municipalityFacts FactPillarScoreMunicipality[]
+  @@map("dim_pilar_idsd")
+}
+
+// The source observation ledger stays intact for audit and staged migration.
+// These level-specific fact tables are the analytical read/write model.
+model FactTotalIdsdProvince {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  provinceCode String? @db.VarChar(10)
+  province DimProvince? @relation(fields: [provinceCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, provinceCode])
+  @@map("fact_total_idsd_prov")
+}
+
+model FactPillarScoreProvince {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  provinceCode String? @db.VarChar(10)
+  province DimProvince? @relation(fields: [provinceCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  pillarId Int?
+  pillar DimPillarIdsd? @relation(fields: [pillarId], references: [id], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, provinceCode, pillarId])
+  @@map("fact_skor_pilar_prov")
+}
+
+model FactKfdProvince {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  provinceCode String? @db.VarChar(10)
+  province DimProvince? @relation(fields: [provinceCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  category String? @db.VarChar(100)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, provinceCode])
+  @@map("fact_kfd_prov")
+}
+
+model FactEppdProvince {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  provinceCode String? @db.VarChar(10)
+  province DimProvince? @relation(fields: [provinceCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  category String? @db.VarChar(100)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, provinceCode])
+  @@map("fact_eppd_prov")
+}
+
+model FactPovertyProvince {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  provinceCode String? @db.VarChar(10)
+  province DimProvince? @relation(fields: [provinceCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  period String? @db.VarChar(30)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  population Decimal? @db.Decimal(24, 10)
+  povertyLine Decimal? @db.Decimal(24, 10)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, provinceCode, period])
+  @@map("fact_kemiskinan_prov")
+}
+
+model FactRpjmdProvince {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  provinceCode String? @db.VarChar(10)
+  province DimProvince? @relation(fields: [provinceCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  indicator String? @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  endValue Decimal? @db.Decimal(24, 10)
+  category String? @db.VarChar(100)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, provinceCode, indicator, category])
+  @@map("fact_rpjmd_prov")
+}
+
+model FactTotalIdsdMunicipality {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  municipalityCode String? @db.VarChar(10)
+  municipality DimMunicipality? @relation(fields: [municipalityCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, municipalityCode])
+  @@map("fact_total_idsd_kabkota")
+}
+
+model FactPillarScoreMunicipality {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  municipalityCode String? @db.VarChar(10)
+  municipality DimMunicipality? @relation(fields: [municipalityCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  pillarId Int?
+  pillar DimPillarIdsd? @relation(fields: [pillarId], references: [id], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, municipalityCode, pillarId])
+  @@map("fact_skor_pilar_kabkota")
+}
+
+model FactKfdMunicipality {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  municipalityCode String? @db.VarChar(10)
+  municipality DimMunicipality? @relation(fields: [municipalityCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  category String? @db.VarChar(100)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, municipalityCode])
+  @@map("fact_kfd_kabkota")
+}
+
+model FactEppdMunicipality {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  municipalityCode String? @db.VarChar(10)
+  municipality DimMunicipality? @relation(fields: [municipalityCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  category String? @db.VarChar(100)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, municipalityCode])
+  @@map("fact_eppd_kabkota")
+}
+
+model FactPovertyMunicipality {
+  id String @id @db.VarChar(191)
+  observationId String? @unique @db.VarChar(191)
+  municipalityCode String? @db.VarChar(10)
+  municipality DimMunicipality? @relation(fields: [municipalityCode], references: [codeDagri], onDelete: Restrict)
+  year Int?
+  time DimTime? @relation(fields: [year], references: [year], onDelete: Restrict)
+  period String? @db.VarChar(30)
+  sourceCode String? @db.VarChar(40)
+  sourceName String @db.VarChar(191)
+  value Decimal? @db.Decimal(24, 10)
+  population Decimal? @db.Decimal(24, 10)
+  povertyLine Decimal? @db.Decimal(24, 10)
+  unit String? @db.VarChar(100)
+  sourceSheet String @db.VarChar(80)
+  sourceRow Int?
+  sourceFile String @db.VarChar(191)
+  raw Json
+  issues Json
+  metadata Json
+  importKey String? @unique @db.VarChar(64)
+  batchId String? @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([year, municipalityCode, period])
+  @@map("fact_kemiskinan_kabkota")
+}
