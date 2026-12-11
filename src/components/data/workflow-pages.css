@@ -40,10 +40,38 @@
 .workflow-summary dd { font-size: 28px; font-weight: 650; color: #0b2743; font-variant-numeric: tabular-nums; margin-top: 4px; }
 .workflow-filters { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; align-items: end; }
 .workflow-filters > .ui-button { justify-self: end; }
-.workflow-table { min-width: 1040px; }
-.workflow-table td { max-width: 240px; overflow-wrap: anywhere; }
-.workflow-table .workflow-value { max-width: 130px; font-variant-numeric: tabular-nums; }
-.workflow-table .workflow-issue { min-width: 220px; }
+.workflow-validation-table { width: 100%; min-width: 1397px; table-layout: fixed; }
+.workflow-validation-table:has(.workflow-col-select) { min-width: 1451px; }
+.workflow-validation-table th, .workflow-validation-table td { min-width: 0; overflow-wrap: normal; }
+.workflow-validation-table .workflow-col-select { width: 54px; }
+.workflow-validation-table .workflow-col-row { width: 62px; }
+.workflow-validation-table .workflow-col-region { width: 210px; }
+.workflow-validation-table .workflow-col-value { width: 110px; }
+.workflow-validation-table .workflow-col-quality { width: 165px; }
+.workflow-validation-table .workflow-col-decision { width: 120px; }
+.workflow-validation-table .workflow-col-review { width: 185px; }
+.workflow-validation-table .workflow-col-findings { width: 435px; }
+.workflow-validation-table .workflow-col-action { width: 110px; }
+.workflow-validation-table .workflow-row-number, .workflow-validation-table .workflow-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.workflow-validation-table .workflow-value { overflow-wrap: normal; }
+.workflow-validation-table .workflow-region, .workflow-validation-table .workflow-issue { overflow-wrap: anywhere; }
+.workflow-validation-table .workflow-status { white-space: nowrap; }
+.workflow-validation-table .workflow-status .status-badge { display: inline-flex; flex: 0 0 auto; width: max-content; max-width: none; white-space: nowrap; }
+.workflow-validation-table .workflow-decision { overflow-wrap: anywhere; }
+.workflow-validation-table .workflow-action { white-space: nowrap; }
+.workflow-validation-table .workflow-issue { min-width: 0; max-width: none; }
+.workflow-history-table { width: 100%; min-width: 1260px; table-layout: fixed; }
+.workflow-history-table th, .workflow-history-table td { min-width: 0; }
+.workflow-history-table .workflow-col-file { width: 250px; }
+.workflow-history-table .workflow-col-owner { width: 190px; }
+.workflow-history-table .workflow-col-total { width: 82px; }
+.workflow-history-table .workflow-col-counts { width: 170px; }
+.workflow-history-table .workflow-col-status { width: 235px; }
+.workflow-history-table .workflow-col-approval { width: 210px; }
+.workflow-history-table .workflow-col-detail { width: 123px; }
+.workflow-history-table .workflow-number, .workflow-history-table .workflow-counts { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.workflow-history-table .workflow-status { white-space: nowrap; }
+.workflow-history-table .workflow-status .status-badge { display: inline-flex; width: max-content; max-width: 100%; white-space: nowrap; }
 .workflow-checkbox { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
 .workflow-checkbox input { width: 17px; height: 17px; accent-color: #1769c2; }
 .workflow-checkbox input:focus-visible { outline: 3px solid #86b7ed; outline-offset: 4px; }
@@ -94,7 +122,7 @@
 .workflow-findings span { overflow-wrap: anywhere; }
 .workflow-row-valid { color: #187047; font-size: 13px; }
 .workflow-row-number { font-variant-numeric: tabular-nums; font-weight: 650; color: #102d50; }
-.workflow-table .workflow-issue { min-width: 280px; max-width: 360px; }
+.workflow-validation-table .workflow-issue { min-width: 0; max-width: none; }
 .workflow-detail .detail-body { gap: 22px; }
 .workflow-detail .transfer-field { font-size: 14px; color: #102d50; gap: 9px; }
 .workflow-detail .transfer-field :is(input,textarea) { min-height: 44px; border-color: #7c8fa3; font-size: 15px; }

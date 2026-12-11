@@ -25,6 +25,8 @@ import {
 import { idsdObservation, idsdYears } from '@/lib/idsd-observations';
 import { deltaText } from '@/lib/trend';
 
+const latestIdsdYear = idsdYears.at(-1) ?? 2024;
+
 const RegionMap = dynamic(() => import('@/components/data/region-map'), {
   ssr: false,
   loading: () => <p className="map-loading-text" role="status">Memuat peta wilayah…</p>,
@@ -40,8 +42,8 @@ export default function PublicExplorer() {
   const [province, setProvince] = useState('all');
   const [kind, setKind] = useState('all');
   const [metric, setMetric] = useState<Metric>('idsd');
-  const [year, setYear] = useState(2024);
-  const [comparisonYears, setComparisonYears] = useState<number[]>([2024]);
+  const [year, setYear] = useState(latestIdsdYear);
+  const [comparisonYears, setComparisonYears] = useState<number[]>([latestIdsdYear]);
   const [period, setPeriod] = useState('Maret');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -109,8 +111,8 @@ export default function PublicExplorer() {
       setKind('all');
       setQuery('');
       setMetric('idsd');
-      setYear(2024);
-      setComparisonYears([2024]);
+      setYear(latestIdsdYear);
+      setComparisonYears([latestIdsdYear]);
       setPeriod('Maret');
     });
   }
@@ -133,7 +135,7 @@ export default function PublicExplorer() {
       setKind('all');
       setQuery('');
       setMetric('idsd');
-      setYear(2024);
+      setYear(latestIdsdYear);
       setComparisonYears(idsdYears.slice(-3));
     });
   }
@@ -167,8 +169,8 @@ export default function PublicExplorer() {
                     setKind('all');
                     setProvince('all');
                     setMetric('idsd');
-                    setYear(2024);
-                    setComparisonYears([2024]);
+                    setYear(latestIdsdYear);
+                    setComparisonYears([latestIdsdYear]);
                   });
               }}
             />
