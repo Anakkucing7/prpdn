@@ -4,7 +4,7 @@ import {Prisma,type User} from '@/generated/prisma/client';
 import {db} from '../db';
 import {HttpError} from '../access';
 import {auditJson} from './masters';
-import {datasets,reviewDecisionFilters,type TransferDataset,type Mapping,type TransferRow,type Finding} from '@/lib/data-transfer';
+import {datasets,reviewDecisionFilters,type BulkReviewResult,type TransferDataset,type Mapping,type TransferRow,type Finding} from '@/lib/data-transfer';
 import {identity,normalize,references,validateMapping} from './import-rules';
 import type {ParsedFile} from './import-files';
 import {permitted,type Permissions} from '@/lib/permissions';
@@ -105,8 +105,9 @@ const bulkReviewSchema=z.union([
   excludedRowIds:reviewIds,
  }).strict(),
 ]);
+const hasImportConflict=(findings:Finding[])=>findings.some(finding=>finding.code==='DB_CONFLICT');
 
-export async function reviewRows(id:string,input:unknown,actor:Actor){
+export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<BulkReviewResult&{version:number}>{
  const payload=bulkReviewSchema.parse(input);
  const ids='rowIds' in payload?payload.rowIds:payload.excludedRowIds;
  if(new Set(ids).size!==ids.length)throw new HttpError(422,'Daftar pilihan berisi ID berulang.');
@@ -128,37 +129,56 @@ export async function reviewRows(id:string,input:unknown,actor:Actor){
   if(expectedCount!==undefined&&count!==expectedCount)throw new HttpError(409,'Jumlah pilihan sudah berubah. Muat ulang batch sebelum meninjau kembali.');
   if(!count)throw new HttpError(422,'Tidak ada baris yang dapat ditinjau pada pilihan ini.');
 
+  const note=payload.decision==='ACCEPT'?'Diterima melalui tinjauan massal.':payload.decision==='REJECT'?'Ditolak melalui tinjauan massal.':null;
+  const data={decision:payload.decision,reviewNote:note,reviewedBy:note?actor.id:null,reviewedAt:note?new Date():null,version:{increment:1}};
+  const skippedExamples:BulkReviewResult['skippedExamples']=[];
+  let applied=0;
   if(payload.decision==='ACCEPT'){
-   const invalid=await tx.importRow.findFirst({where:{AND:[where,{status:'ERROR'}]},select:{rowNumber:true},orderBy:{rowNumber:'asc'}});
-   if(invalid)throw new HttpError(422,`Baris ${invalid.rowNumber} memiliki kesalahan. Koreksi, keluarkan dari pilihan, atau tolak baris itu sebelum menerima pilihan.`);
    const refs=await references(tx,batch.dataset);
+   const mapping=batch.mapping as Mapping;
+   const dataset=batch.dataset as TransferDataset;
+   const codeSystem=batch.codeSystem as 'BPS'|'KEMENDAGRI';
    let lastRow=0;
    while(true){
     const rows=await tx.importRow.findMany({
      where:{...where,rowNumber:{gt:lastRow}},orderBy:{rowNumber:'asc'},take:250,
-     select:{rowNumber:true,corrected:true,original:true,findings:true},
+     select:{id:true,rowNumber:true,status:true,corrected:true,original:true,findings:true},
     });
     if(!rows.length)break;
+    const acceptableIds:string[]=[];
     for(const row of rows){
-     const {findings}=normalize((row.corrected??row.original) as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,refs,batch.codeSystem as 'BPS'|'KEMENDAGRI');
-     const hasConflict=(items:Finding[])=>items.some(item=>item.code==='DB_CONFLICT');
-     if(findings.some(item=>item.severity==='ERROR')||hasConflict(findings)!==hasConflict(row.findings as Finding[])){
-      throw new HttpError(422,`Temuan pada baris ${row.rowNumber} berubah. Buka Periksa untuk meninjau baris tersebut kembali.`);
+     const sourceFindings=row.findings as Finding[];
+     let reason=sourceFindings.find(finding=>finding.severity==='ERROR')?.message;
+     if(!reason&&row.status==='ERROR')reason='Ada kesalahan sumber yang perlu dikoreksi.';
+     if(!reason){
+      const {findings}=normalize((row.corrected??row.original) as TransferRow,mapping,dataset,refs,codeSystem);
+      reason=findings.find(finding=>finding.severity==='ERROR')?.message;
+      if(!reason&&hasImportConflict(findings)!==hasImportConflict(sourceFindings)){
+       reason='Data tersimpan berubah sejak baris ini diperiksa. Tinjau kembali sebelum menerima.';
+      }
      }
+     if(reason){
+      if(skippedExamples.length<5)skippedExamples.push({rowNumber:row.rowNumber,reason});
+     }else{
+      acceptableIds.push(row.id);
+     }
+    }
+    if(acceptableIds.length){
+     const updated=await tx.importRow.updateMany({where:{batchId:id,id:{in:acceptableIds}},data});
+     applied+=updated.count;
     }
     lastRow=rows[rows.length-1].rowNumber;
    }
+  }else{
+   applied=(await tx.importRow.updateMany({where,data})).count;
   }
 
-  const note=payload.decision==='ACCEPT'?'Diterima melalui tinjauan massal.':payload.decision==='REJECT'?'Ditolak melalui tinjauan massal.':null;
-  await tx.importRow.updateMany({where,data:{
-   decision:payload.decision,reviewNote:note,reviewedBy:note?actor.id:null,reviewedAt:note?new Date():null,version:{increment:1},
-  }});
+  const skipped=count-applied;
   const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}});
   await tx.importBatch.update({where:{id},data:{status:pending?'REVIEW':'READY'}});
   const selection='rowIds' in payload?{rowIds:payload.rowIds}:{decisionFilter:payload.rowDecisionFilter,excludedRowIds:payload.excludedRowIds};
-  await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:`ROWS_${payload.decision}`,module:'validation',entity:id,after:{count,...selection}}});
-  return {version:batch.version,count};
+  await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:`ROWS_${payload.decision}`,module:'validation',entity:id,after:{count:applied,skipped,...selection}}});
+  return {version:batch.version,count:applied,skipped,skippedExamples};
  },{timeout:120000});
 }
 export async function finishBatch(id:string,input:unknown,actor:Actor){

@@ -7,7 +7,7 @@ import {Input} from '@/components/ui/input';
 import {Sheet,SheetContent,SheetHeader,SheetTitle,SheetDescription} from '@/components/ui/sheet';
 import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel,AlertDialogAction} from '@/components/ui/alert-dialog';
 import {api} from '@/lib/api-client';
-import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type BatchSummary,type BatchDetail,type StagedRow,type TransferRow,type Finding} from '@/lib/data-transfer';
+import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferRow,type Finding} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
 function RowFindings({findings}:{findings:Finding[]}){return findings.length?<ul className="workflow-findings">{findings.map((finding,index)=><li key={index} data-severity={finding.severity}><strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong><span>{finding.message}</span></li>)}</ul>:<p className="workflow-row-valid">Tidak ada temuan.</p>;}
 const dates=(value:string|null)=>value?new Date(value).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—';
@@ -46,6 +46,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
  const [note,setNote]=useState('');
  const [busy,setBusy]=useState(false);
  const [feedback,setFeedback]=useState('');
+ const [skippedReview,setSkippedReview]=useState<Pick<BulkReviewResult,'skipped'|'skippedExamples'>|null>(null);
  const pending=useRef(false);
  const detailUrl=`/api/admin/imports/${id}/?workspace=${workspace}&page=${page}&decision=${decision}`;
  const requestKey=`${detailUrl}#${refresh}`;
@@ -82,6 +83,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
   setNote('');
   setError('');
   setFeedback('');
+  setSkippedReview(null);
  }
 
  async function applyAction(){
@@ -93,10 +95,11 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
    if(bulkAction){
     const ids=Array.from(activeSelection.ids);
     const target=activeSelection.all?{allMatching:true,rowDecisionFilter:decision,excludedRowIds:ids}:{rowIds:ids};
-    const result=await api<{count:number}>(`/api/admin/imports/${id}/bulk-review/`,'POST',{
+    const result=await api<BulkReviewResult>(`/api/admin/imports/${id}/bulk-review/`,'POST',{
      ...target,batchVersion:batch.version,expectedCount:selectedCount,decision:accepting?'ACCEPT':'REJECT',
     });
     setFeedback(`${result.count.toLocaleString('id-ID')} baris ${accepting?'diterima':'ditolak'}.`);
+    if(result.skipped)setSkippedReview({skipped:result.skipped,skippedExamples:result.skippedExamples});
    }else{
     await api(`/api/admin/imports/${id}/finish/`,'POST',{version:batch.version,action:action==='COMMIT'?'COMMIT':'REJECT',note});
     setFeedback(action==='COMMIT'?'Batch disetujui dan data disimpan.':'Batch ditolak.');
@@ -145,6 +148,12 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
      <Button variant="outline" disabled={submittingDisabled||!selectedCount} onClick={()=>openAction('REJECT_ROWS')}>Tolak pilihan</Button>
     </div>}
     {feedback&&<p className="workflow-feedback" role="status">{feedback}</p>}
+    {skippedReview&&<div className="workflow-review-result" aria-live="polite">
+     <p><strong>{skippedReview.skipped.toLocaleString('id-ID')} baris dilewati.</strong> Keputusan sebelumnya tetap berlaku sampai baris diperiksa kembali.</p>
+     <ul>{skippedReview.skippedExamples.map(row=><li key={row.rowNumber}><strong>Baris {row.rowNumber}:</strong> {row.reason}</li>)}</ul>
+     {skippedReview.skipped>skippedReview.skippedExamples.length&&<p>Ditampilkan {skippedReview.skippedExamples.length} contoh. Lihat kolom Temuan sumber untuk melanjutkan tinjauan.</p>}
+     {batch.counts.pending>0&&decision!=='PENDING'&&<Button size="sm" variant="outline" disabled={submittingDisabled} onClick={()=>{setDecision('PENDING');setPage(1);setSelection(emptySelection);}}>Tampilkan yang belum ditinjau</Button>}
+    </div>}
     {batch.rows.length>0&&
      <div key={batch.page} className="table-scroll workflow-validation-scroll" tabIndex={0} role="region" aria-label="Baris validasi impor">
       <table className="data-table workflow-validation-table">
@@ -192,7 +201,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
     <AlertDialogContent className="management-confirm" data-destructive={action==='REJECT_ROWS'||action==='REJECT_BATCH'} aria-busy={busy}>
      <AlertDialogHeader>
       <AlertDialogTitle>{bulkAction?`${accepting?'Terima':'Tolak'} ${selectedCount.toLocaleString('id-ID')} baris terpilih?`:action==='COMMIT'?'Konfirmasi pembaruan data?':'Tolak batch ini?'}</AlertDialogTitle>
-      <AlertDialogDescription>{bulkAction?'Keputusan berlaku untuk semua baris terpilih. Data analitis baru berubah setelah batch disetujui.':action==='COMMIT'?`${batch.counts.updates} record lama akan diperbarui dan ${batch.counts.inserts} record baru ditambahkan. ${batch.counts.ignored} baris identik dilewati.`:'Batch ditutup dan penolakannya dicatat dalam audit.'}</AlertDialogDescription>
+      <AlertDialogDescription>{accepting?'Baris yang lolos pemeriksaan akan diterima. Baris yang masih bermasalah dilewati dan ditampilkan setelah proses selesai. Data analitis baru berubah setelah batch disetujui.':bulkAction?'Baris terpilih akan ditolak.':action==='COMMIT'?`${batch.counts.updates} record lama akan diperbarui dan ${batch.counts.inserts} record baru ditambahkan. ${batch.counts.ignored} baris identik dilewati.`:'Batch ditutup dan penolakannya dicatat dalam audit.'}</AlertDialogDescription>
      </AlertDialogHeader>
      {!bulkAction&&<label className="transfer-field"><span>Catatan persetujuan {action==='REJECT_BATCH'?'*':''}</span><textarea rows={3} maxLength={2000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)}/></label>}
      {error&&<p role="alert" className="workflow-error">{error}</p>}
