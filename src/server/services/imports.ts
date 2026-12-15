@@ -143,32 +143,46 @@ export async function finishBatch(id:string,input:unknown,actor:Actor){
     const matches=existingByKey.get(record.importKey!)??[];
     if(matches.length>1)throw new HttpError(409,'Ada beberapa record lama dengan identitas yang sama. Rapikan data lama sebelum mengganti; tidak ada record yang disimpan.');
     if(matches[0]){
-     const {id: _id,createdAt: _createdAt,updatedAt: _updatedAt,...data}=record;
+     const data={...record} as Record<string,unknown>;
+     delete data.id;delete data.createdAt;delete data.updatedAt;
      await tx.observation.update({where:{id:matches[0].id},data:data as Prisma.ObservationUncheckedUpdateInput});
      stored.push({...record,id:matches[0].id});
     }else {inserts.push(record);stored.push(record);}
    }
    for(let i=0;i<inserts.length;i+=250)await tx.observation.createMany({data:inserts.slice(i,i+250)});
-   const delegates:Record<string,string>={
-    'idsd:PROV':'factTotalIdsdProvince','idsd:KAB':'factTotalIdsdMunicipality',
-    'idsd-pillar:PROV':'factPillarScoreProvince','idsd-pillar:KAB':'factPillarScoreMunicipality',
-    'kfd:PROV':'factKfdProvince','eppd:PROV':'factEppdProvince','poverty:PROV':'factPovertyProvince','rpjmd:PROV':'factRpjmdProvince',
+   const sqlClient=tx as unknown as {$executeRawUnsafe(query:string,...values:unknown[]):Promise<number>};
+   const curatedRows:Record<string,unknown[]>={};
+   const factSpec=(dataset:string,level:'PROV'|'KAB')=>{
+    const specs:Record<string,{table:string;columns:string[];keyCount:number;values:(r:Prisma.ObservationCreateManyInput,sequence:number)=>unknown[]}|null>={
+     'idsd:PROV':{table:'fact_total_idsd_prov',columns:['no','id_waktu','id_provinsi','nama_provinsi','skor_idsd_total','level_wilayah'],keyCount:2,values:(r,n)=>[r.sourceRow??n,r.year,Number(r.regionCode),r.sourceName,r.value,'PROV']},
+     'idsd:KAB':{table:'fact_total_idsd_kabkota',columns:['no','id_waktu','id_kabkota','nama_kabkota','skor_idsd_total'],keyCount:2,values:(r,n)=>[r.sourceRow??n,r.year,Number(r.regionCode),r.sourceName,r.value]},
+     'idsd-pillar:PROV':{table:'fact_skor_pilar_prov',columns:['no','id_waktu','id_pilar','id_provinsi','nama_provinsi','skor_pilar'],keyCount:3,values:(r,n)=>[r.sourceRow??n,r.year,r.pillarId,Number(r.regionCode),r.sourceName,r.value]},
+     'idsd-pillar:KAB':null,
+     'kfd:PROV':{table:'fact_kfd_prov',columns:['no','id_waktu','id_provinsi','nama_provinsi_kfd','rasio_kfd','kategori_kfd'],keyCount:2,values:(r,n)=>[r.sourceRow??n,r.year,Number(r.regionCode),r.sourceName,r.value,r.category]},
+     'kfd:KAB':{table:'fact_kfd_kabkota',columns:['no','id_waktu','id_kabkota_kfd','nama_kabkota_kfd','rasio_kfd','kategori_kfd'],keyCount:2,values:(r,n)=>[r.sourceRow??n,r.year,Number(r.regionCode),r.sourceName,r.value,r.category]},
+     'eppd:PROV':{table:'fact_eppd_prov',columns:['id_eppd','id_waktu','id_provinsi_eppd','nama_provinsi_eppd','skor_eppd','status_eppd'],keyCount:2,values:(r,n)=>[r.sourceRow??n,r.year,Number(r.regionCode),r.sourceName,r.value,r.category]},
+     'eppd:KAB':{table:'fact_eppd_kabkota',columns:['no','id_waktu','id_provinsi_eppd','id_kabkota_eppd','nama_kabkota_eppd','skor_eppd','status_eppd'],keyCount:2,values:(r,n)=>[r.sourceRow??n,r.year,Number(refs.regions.find(x=>x.code===r.regionCode)?.provinceCode),Number(r.regionCode),r.sourceName,r.value,r.category]},
+     'poverty:PROV':{table:'fact_kemiskinan_prov',columns:['no_urut','id_waktu','id_provinsi_kemiskinan','nama_provinsi_kemiskinan','bulan','persentase_penduduk_miskin','jumlah_penduduk_miskin','garis_kemiskinan'],keyCount:3,values:(r,n)=>{const raw=r.raw as Record<string,unknown>;return[r.sourceRow??n,r.year,Number(r.regionCode),r.sourceName,r.period,r.value,raw.jumlah_penduduk_miskin??null,raw.garis_kemiskinan??null]}},
+     'poverty:KAB':{table:'fact_kemiskinan_kabkota',columns:['no_urut','id_waktu','id_kabkota','nama_kabkota','bulan','persentase_penduduk_miskin','jumlah_penduduk_miskin','garis_kemiskinan'],keyCount:3,values:(r,n)=>{const raw=r.raw as Record<string,unknown>;return[r.sourceRow??n,r.year,Number(r.regionCode),r.sourceName,r.period,r.value,raw.jumlah_penduduk_miskin??null,raw.garis_kemiskinan??null]}},
+     'rpjmd:PROV':{table:'fact_rpjmd_prov',columns:['no_urut','id_provinsi','nama_provinsi','indikator_rpjmd','tahun_kinerja','nilai_awal','nilai_akhir','tipe','satuan'],keyCount:4,values:(r,n)=>[r.sourceRow??n,Number(r.regionCode),r.sourceName,String(r.indicator??'').slice(0,50),r.year,String(r.value??''),String(r.endValue??''),r.category??'',r.unit?String(r.unit).slice(0,50):null]},
+    };
+    return specs[`${dataset}:${level}`];
    };
-   const factClient=tx as unknown as Record<string,{deleteMany(args:unknown):Promise<unknown>;createMany(args:unknown):Promise<unknown>}>;
-   const factRows=new Map<string,Record<string,unknown>[]>();
    for(const record of stored){
     const region=refs.regions.find(r=>r.code===record.regionCode);if(!region)throw new HttpError(409,'Dimensi wilayah belum tersedia; tidak ada record yang ditulis.');
-    const level=region.level==='PROV'?'PROV':'KAB',delegate=delegates[`${record.dataset}:${level}`];
-    if(!delegate)throw new HttpError(422,`Dataset ${record.dataset} belum memiliki tabel fakta untuk tingkat ${level}.`);
-    const common={id:record.id,observationId:record.id,year:record.year,sourceCode:record.sourceCode,sourceName:record.sourceName,value:record.value,unit:record.unit,sourceSheet:record.sourceSheet,sourceRow:record.sourceRow,sourceFile:record.sourceFile,raw:record.raw,issues:record.issues,metadata:record.metadata,importKey:record.importKey,batchId:record.batchId,createdAt:new Date(),updatedAt:new Date()};
-    const regionKey=level==='PROV'?{provinceCode:record.regionCode}:{municipalityCode:record.regionCode};
-    const extra=record.dataset==='idsd-pillar'?{pillarId:record.pillarId}:record.dataset==='poverty'?{period:record.period,population:(record.raw as Record<string,unknown>).jumlah_penduduk_miskin??null,povertyLine:(record.raw as Record<string,unknown>).garis_kemiskinan??null}:record.dataset==='rpjmd'?{indicator:record.indicator,endValue:record.endValue,category:record.category}:['kfd','eppd'].includes(record.dataset)?{category:record.category}:{};
-    factRows.set(delegate,[...(factRows.get(delegate)??[]),{...common,...regionKey,...extra}]);
+    const spec=factSpec(record.dataset,region.level==='PROV'?'PROV':'KAB');if(!spec)continue;
+    const rows=curatedRows[spec.table]??[];rows.push({spec,values:spec.values(record,rows.length+1)});curatedRows[spec.table]=rows;
    }
-   for(const [delegate,data] of factRows){
-    const ids=data.map(r=>r.observationId);
-    await factClient[delegate].deleteMany({where:{observationId:{in:ids}}});
-    await factClient[delegate].createMany({data});
+   for(const entries of Object.values(curatedRows)){
+    const {spec}=entries[0] as {spec:{table:string;columns:string[];keyCount:number}};
+    const placeholders=spec.columns.map(()=>'?').join(',');
+    const updateColumns=spec.columns.slice(spec.keyCount).map(c=>`\`${c}\`=VALUES(\`${c}\`)`).join(',');
+    const columns=spec.columns.map(c=>`\`${c}\``).join(',');
+    for(let offset=0;offset<entries.length;offset+=100){
+     const chunk=entries.slice(offset,offset+100),valueRows=chunk.map(()=>`(${placeholders})`).join(',');
+     const query=`INSERT INTO \`${spec.table}\` (${columns}) VALUES ${valueRows} ON DUPLICATE KEY UPDATE ${updateColumns}`;
+     await sqlClient.$executeRawUnsafe(query,...chunk.flatMap(entry=>(entry as {values:unknown[]}).values));
+    }
    }
   }
   const result=await tx.importBatch.update({where:{id},data:{status:payload.action==='COMMIT'?'COMPLETED':'REJECTED',approvedBy:actor.id,approvedAt:new Date()}});

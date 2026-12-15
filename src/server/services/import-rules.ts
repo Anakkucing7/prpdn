@@ -6,20 +6,19 @@ import {HttpError} from '../access';
 import {db} from '../db';
 type Client=Prisma.TransactionClient;
 export async function references(client:Client=db(),dataset?:string){
- const [regions,regionCodes,years,dimensionYears,pillars,indicators,unmatched]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,metadata:true}}),client.regionCode.findMany({select:{system:true,code:true,regionCode:true,verified:true}}),client.year.findMany(),client.dimTime.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({where:{regionCode:null,...(dataset?{dataset}:{})},select:{dataset:true,regionCode:true,sourceCode:true,sourceName:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}})]);
- const factTables:[string,string][]=[['factTotalIdsdProvince','idsd'],['factTotalIdsdMunicipality','idsd'],['factPillarScoreProvince','idsd-pillar'],['factPillarScoreMunicipality','idsd-pillar'],['factKfdProvince','kfd'],['factKfdMunicipality','kfd'],['factEppdProvince','eppd'],['factEppdMunicipality','eppd'],['factPovertyProvince','poverty'],['factPovertyMunicipality','poverty'],['factRpjmdProvince','rpjmd']];
- const factClient=client as unknown as Record<string,{findMany():Promise<Record<string,unknown>[]>}>;
- const factRows=await Promise.all(factTables.filter(([,owner])=>!dataset||owner===dataset).map(([model])=>factClient[model].findMany()));
- const activeTables=factTables.filter(([,owner])=>!dataset||owner===dataset);
+ const [regions,regionCodes,years,dimensionYears,pillars,indicators,unmatched,provinceDimensions,municipalityDimensions]=await Promise.all([client.region.findMany({select:{code:true,name:true,level:true,provinceCode:true,metadata:true}}),client.regionCode.findMany({select:{system:true,code:true,regionCode:true,verified:true}}),client.year.findMany(),client.dimTime.findMany(),client.pillar.findMany(),client.indicator.findMany(),client.observation.findMany({where:{...(dataset?{dataset}:{})},select:{dataset:true,regionCode:true,sourceCode:true,sourceName:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true}}),client.dimProvince.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true}}),client.dimMunicipality.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true}})]);
  type ReferenceObservation={id:string;dataset:string;regionCode:string|null;sourceCode:string|null;sourceName:string|null;year:number|null;period:string|null;pillarId:number|null;indicator:string|null;unit:string|null;category:string|null;value:unknown;endValue:unknown};
- const observations=[...factRows.flatMap((rows,i)=>rows.map(row=>({...row,dataset:activeTables[i][1],regionCode:(row.provinceCode??row.municipalityCode??null) as string|null}))),...unmatched] as unknown as ReferenceObservation[];
+ const observations=[...unmatched] as unknown as ReferenceObservation[];
+ const sourceNames=new Map<string,string>();
+ for(const row of provinceDimensions){sourceNames.set(`BPS:${row.codeBps}`,row.nameBps);sourceNames.set(`KEMENDAGRI:${row.codeDagri}`,row.nameDagri);}
+ for(const row of municipalityDimensions){sourceNames.set(`BPS:${row.codeBps}`,row.nameBps);sourceNames.set(`KEMENDAGRI:${row.codeDagri}`,row.nameDagri);}
  const knownYears=new Map<number,{id:number|null;year:number;sequence:number|null;sourceRow:number|null;provenance:string|null}>(years.map(y=>[y.year,{id:y.id,year:y.year,sequence:y.sequence,sourceRow:y.sourceRow,provenance:y.provenance}]));for(const y of dimensionYears)if(!knownYears.has(y.year))knownYears.set(y.year,{id:null,year:y.year,sequence:y.rpjmdYear,sourceRow:null,provenance:'dim_waktu'});
  const observationsByKey=new Map<string,ReferenceObservation[]>();for(const row of observations){const key=identity(row);observationsByKey.set(key,[...(observationsByKey.get(key)??[]),row]);}
- return {regions,regionCodes,years:[...knownYears.values()],pillars,indicators,observations,observationsByKey};
+ return {regions,regionCodes,years:[...knownYears.values()],pillars,indicators,observations,observationsByKey,sourceNames};
 }
 type References=Awaited<ReturnType<typeof references>>;
 const text=(value:unknown)=>value===null||value===undefined?'':String(value).trim();
-const canonicalName=(value:string)=>value.toLocaleUpperCase('id').replace(/^(PROVINSI |PEMERINTAH )+/,'').replace(/^DKI JAKARTA$/,'DAERAH KHUSUS IBUKOTA JAKARTA').replace(/^DI YOGYAKARTA$/,'DAERAH ISTIMEWA YOGYAKARTA');
+const canonicalName=(value:string)=>value.toLocaleUpperCase('id').replace(/^(PROVINSI |PEMERINTAH |KABUPATEN |KAB\. ?|KOTA )+/,'').replace(/[.]/g,'').replace(/\s+/g,' ').trim().replace(/^DKI JAKARTA$/,'DAERAH KHUSUS IBUKOTA JAKARTA').replace(/^DI YOGYAKARTA$/,'DAERAH ISTIMEWA YOGYAKARTA');
 export function validateMapping(mapping:Mapping,columns:string[],dataset:TransferDataset){
  const selected=Object.values(mapping).filter(Boolean);
  if(Object.keys(mapping).some(k=>!datasetFields(dataset).includes(k as keyof Mapping))||selected.some(c=>!columns.includes(c))||new Set(selected).size!==selected.length||requiredFields(dataset).some(f=>!mapping[f]))throw new HttpError(422,'Petakan field wajib ke kolom sumber yang berbeda dan tersedia.');
@@ -43,19 +42,24 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
  if(!region)issue('ERROR','REGION',`Kode ${codeSystem} tidak ditemukan pada tabel padanan terverifikasi. Nama tidak dipakai untuk menebak kode.`);
  if(matched&&!matched.verified)issue('WARNING','REGION_MAPPING','Padanan kode wilayah belum diverifikasi.');
  const sourceName=get('name');
- if(region&&sourceName){const metadata=region.metadata as Record<string,unknown>;if(![region.name,metadata.name].some(n=>canonicalName(text(n))===canonicalName(sourceName)))issue('ERROR','REGION_NAME','Nama sumber berbeda dari nama untuk kode wilayah ini. Konfirmasikan lalu koreksi kode atau nama.');}
+ if(region&&sourceName){const metadata=region.metadata as Record<string,unknown>,authorityName=refs.sourceNames.get(`${codeSystem}:${code}`);if(!(authorityName?[authorityName]:[region.name,metadata.name]).some(n=>canonicalName(text(n))===canonicalName(sourceName)))issue('ERROR','REGION_NAME','Nama sumber berbeda dari nama pada acuan kode wilayah yang dipilih. Konfirmasikan lalu koreksi kode atau nama.');}
  if(region&&dataset==='rpjmd'&&region.level!=='PROV')issue('ERROR','LEVEL','Dataset RPJMD pada skema acuan hanya mendukung tingkat provinsi.');
- const yearText=get('year'),yearRef=refs.years.find(y=>String(y.year)===yearText||String(y.id)===yearText),year=yearRef?.year??Number(yearText);
- if(!/^\d{4}$/.test(String(year))||!yearRef)issue('ERROR','YEAR','Tahun harus tersedia pada Master Tahun; tambahkan master sebelum import.');
+ if(region&&dataset==='idsd-pillar'&&region.level!=='PROV')issue('ERROR','LEVEL','Skema kurasi hanya menyediakan tabel skor pilar IDSD untuk tingkat provinsi.');
+ const yearText=get('year'),yearRef=refs.years.find(y=>String(y.year)===yearText||String(y.id)===yearText),parsedYear=Number(yearText),rpjmdYearAllowed=dataset==='rpjmd'&&Number.isInteger(parsedYear)&&parsedYear>=2020&&parsedYear<=2030,year=yearRef?.year??parsedYear;
+ if(!/^\d{4}$/.test(String(year))||(!yearRef&&!rpjmdYearAllowed))issue('ERROR','YEAR',dataset==='rpjmd'?'Tahun kinerja RPJMD harus berada pada rentang 2020–2030.':'Tahun harus tersedia pada Master Tahun; tambahkan master sebelum import.');
  const value=numeric('value',true),endValue=numeric('endValue'),population=numeric('population'),povertyLine=numeric('povertyLine');
+ if(dataset==='idsd-pillar'&&value===null)issue('ERROR','REQUIRED_VALUE','Skor pilar wajib terisi sesuai kamus data.');
+ if(dataset==='rpjmd'&&(value===null||endValue===null))issue('ERROR','REQUIRED_VALUE','Nilai awal dan nilai akhir RPJMD wajib terisi sesuai kamus data.');
+ if(dataset==='poverty'&&region?.level!=='PROV'&&(value===null||population===null||povertyLine===null))issue('ERROR','REQUIRED_VALUE','Data kemiskinan kabupaten/kota mewajibkan persentase, jumlah penduduk miskin, dan garis kemiskinan sesuai kamus data.');
+ if(dataset==='poverty'&&region?.level!=='PROV'&&povertyLine!==null&&!Number.isInteger(Number(povertyLine)))issue('ERROR','INTEGER','Garis kemiskinan kabupaten/kota harus berupa bilangan bulat sesuai kamus data.');
  if(value!==null&&Number(value)===0)issue('WARNING','ZERO','Nilai nol dipertahankan; konfirmasikan maknanya dalam catatan tinjauan.');
  if(value!==null&&((['idsd','idsd-pillar'].includes(dataset)&&(Number(value)<0||Number(value)>5))||(dataset==='poverty'&&(Number(value)<0||Number(value)>100))))issue('ERROR','RANGE','Nilai di luar rentang dataset (IDSD 0–5; persentase 0–100).');
  if(value!==null&&dataset==='idsd'&&Number(value)>0&&Number(value)<1)issue('WARNING','IDSD_RANGE','Skor IDSD di bawah 1; periksa aturan sumber sebelum menerima.');
  const pillarId=dataset==='idsd-pillar'?Number(get('pillarId')):null;
  if(dataset==='idsd-pillar'&&!refs.pillars.some(p=>p.id===pillarId))issue('ERROR','PILLAR','ID pilar tidak ditemukan pada master.');
- const indicator=dataset==='rpjmd'?get('indicator')||null:null,unit=dataset==='rpjmd'?get('unit'):dataset==='poverty'?'%':dataset==='kfd'?'rasio':'skor';
+ const indicator=dataset==='rpjmd'?get('indicator')||null:null,unit=dataset==='rpjmd'?(get('unit')||null):dataset==='poverty'?'%':dataset==='kfd'?'rasio':'skor';
  const category=get('category')||null;
- if(dataset==='rpjmd'&&(!indicator||!unit||!category))issue('ERROR','REQUIRED','Indikator, satuan, dan tipe RPJMD wajib terisi.');
+ if(dataset==='rpjmd'&&!indicator)issue('ERROR','REQUIRED','Indikator RPJMD wajib terisi. Satuan dan tipe boleh kosong sesuai kamus data.');
  if(dataset==='rpjmd'&&indicator&&!refs.indicators.some(i=>i.name===indicator)&&!refs.observations.some(o=>o.dataset===dataset&&o.indicator===indicator))issue('ERROR','INDICATOR','Indikator belum dikenal pada master atau seri RPJMD tersimpan.');
  if(dataset==='rpjmd'&&unit&& !refs.indicators.some(i=>i.name===indicator&&i.unit===unit)&&!refs.observations.some(o=>o.indicator===indicator&&o.unit===unit))issue('WARNING','UNIT','Satuan berbeda dari referensi indikator.');
  if(category&&!refs.observations.some(o=>o.dataset===dataset&&o.category===category))issue('WARNING','CATEGORY','Kategori/tipe belum ditemukan pada data tersimpan.');
@@ -63,7 +67,7 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
  let period:string|null=null;
  if(dataset==='poverty'){period=['Maret','September'].find(p=>p.toLowerCase()===get('period').toLowerCase())??null;if(!period)issue('ERROR','PERIOD','Periode kemiskinan harus Maret atau September.');}
  const normalized:Normalized={dataset,code,regionCode:region?.code??null,name:sourceName||region?.name||'',year,yearId:yearRef?.id??null,value,endValue,pillarId,indicator,unit,period,category,population,povertyLine};
- for(const [field,max] of [['name',191],['indicator',191],['unit',100],['category',100]] as const)if(text(normalized[field]).length>max)issue('ERROR','LENGTH',`${field}: maksimum ${max} karakter.`);
+ for(const [field,max] of [['name',100],['indicator',50],['unit',50],['category',dataset==='rpjmd'?20:50],['period',20]] as const)if(text(normalized[field]).length>max)issue('ERROR','LENGTH',`${field}: maksimum ${max} karakter.`);
  const key=identity(normalized);
  const existingRows=refs.observationsByKey.get(key)??[];
  const same=(left:unknown,right:unknown)=>{
