@@ -4,7 +4,7 @@ import {Prisma,type User} from '@/generated/prisma/client';
 import {db} from '../db';
 import {HttpError} from '../access';
 import {auditJson} from './masters';
-import {datasets,reviewDecisionFilters,type BulkReviewResult,type TransferDataset,type Mapping,type TransferRow,type Finding} from '@/lib/data-transfer';
+import {datasets,reviewDecisionFilters,reviewFindingFilters,type BulkReviewResult,type TransferDataset,type Mapping,type TransferRow,type Finding} from '@/lib/data-transfer';
 import {identity,normalize,references,validateMapping} from './import-rules';
 import type {ParsedFile} from './import-files';
 import {permitted,type Permissions} from '@/lib/permissions';
@@ -64,13 +64,20 @@ export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  await batchAccess(id,actor);
  const requestedPage=z.coerce.number().int().min(1).max(100000).parse(query.get('page')||1);
  const decision=z.enum(reviewDecisionFilters).parse(query.get('decision')||'all');
+ const finding=z.enum(reviewFindingFilters).parse(query.get('finding')||'all');
  const batch=await db().importBatch.findUniqueOrThrow({where:{id},include:{creator:{select:{name:true}}}});
- const where={batchId:id,...(decision!=='all'?{decision}:{})};
- const [total,counts]=await Promise.all([db().importRow.count({where}),summary(id)]);
+ const where:Prisma.ImportRowWhereInput={batchId:id,...(decision!=='all'?{decision}:{}),...(finding==='ERROR'?{status:'ERROR'}:{})};
+ const reviewableWhere={AND:[where,{decision:{not:'IGNORE'}}]};
+ const [total,reviewableTotal,blockedTotal,counts]=await Promise.all([
+  db().importRow.count({where}),
+  db().importRow.count({where:reviewableWhere}),
+  db().importRow.count({where:{AND:[reviewableWhere,{status:'ERROR'}]}}),
+  summary(id),
+ ]);
  const size=25;
  const page=Math.min(requestedPage,Math.max(1,Math.ceil(total/size)));
  const rows=await db().importRow.findMany({where,orderBy:{rowNumber:'asc'},take:size,skip:(page-1)*size});
- return {...batch,rows,total,counts,page,size};
+ return {...batch,rows,total,reviewableTotal,blockedTotal,counts,page,size};
 }
  const reviewSchema=z.object({batchVersion:z.number().int().positive(),rowId:z.string().max(191),version:z.number().int().positive(),decision:z.enum(['ACCEPT','REJECT','PENDING']),reviewNote:z.string().trim().max(2000),corrected:z.record(z.string().max(191),z.union([z.string().max(10000),z.number().finite(),z.null()])).optional()}).strict();
 export async function reviewRow(id:string,input:unknown,actor:Actor){
@@ -102,6 +109,7 @@ const bulkReviewSchema=z.union([
   ...bulkReviewFields,
   allMatching:z.literal(true),
   rowDecisionFilter:z.enum(reviewDecisionFilters),
+  rowFindingFilter:z.enum(reviewFindingFilters).optional(),
   excludedRowIds:reviewIds,
  }).strict(),
 ]);
@@ -122,6 +130,7 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
    where.id={in:payload.rowIds};
   }else{
    if(payload.rowDecisionFilter!=='all')where.decision={equals:payload.rowDecisionFilter,not:'IGNORE'};
+   if(payload.rowFindingFilter==='ERROR')where.status='ERROR';
    if(payload.excludedRowIds.length)where.id={notIn:payload.excludedRowIds};
   }
   const count=await tx.importRow.count({where});
@@ -134,7 +143,7 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
   const skippedExamples:BulkReviewResult['skippedExamples']=[];
   let applied=0;
   if(payload.decision==='ACCEPT'){
-   const refs=await references(tx,batch.dataset);
+   let refs:Awaited<ReturnType<typeof references>>|undefined;
    const mapping=batch.mapping as Mapping;
    const dataset=batch.dataset as TransferDataset;
    const codeSystem=batch.codeSystem as 'BPS'|'KEMENDAGRI';
@@ -151,6 +160,7 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
      let reason=sourceFindings.find(finding=>finding.severity==='ERROR')?.message;
      if(!reason&&row.status==='ERROR')reason='Ada kesalahan sumber yang perlu dikoreksi.';
      if(!reason){
+      refs??=await references(tx,batch.dataset);
       const {findings}=normalize((row.corrected??row.original) as TransferRow,mapping,dataset,refs,codeSystem);
       reason=findings.find(finding=>finding.severity==='ERROR')?.message;
       if(!reason&&hasImportConflict(findings)!==hasImportConflict(sourceFindings)){
@@ -176,7 +186,7 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
   const skipped=count-applied;
   const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}});
   await tx.importBatch.update({where:{id},data:{status:pending?'REVIEW':'READY'}});
-  const selection='rowIds' in payload?{rowIds:payload.rowIds}:{decisionFilter:payload.rowDecisionFilter,excludedRowIds:payload.excludedRowIds};
+  const selection='rowIds' in payload?{rowIds:payload.rowIds}:{decisionFilter:payload.rowDecisionFilter,findingFilter:payload.rowFindingFilter??'all',excludedRowIds:payload.excludedRowIds};
   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:`ROWS_${payload.decision}`,module:'validation',entity:id,after:{count:applied,skipped,...selection}}});
   return {version:batch.version,count:applied,skipped,skippedExamples};
  },{timeout:120000});

@@ -58,6 +58,9 @@
 .workflow-bulk-toolbar label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; min-width: 0; }
 .workflow-bulk-toolbar label input { flex: none; accent-color: #255c89; }
 .workflow-selection-count { color: #52677c; font-size: .875rem; }
+.workflow-selection-warning { flex-basis: 100%; color: #76500d; font-size: .875rem; }
+.workflow-selection-warning .ui-button { padding-inline: 0; }
+.workflow-result-focus { scroll-margin-block-start: 100px; }
 .workflow-history-table { width: 100%; min-width: 1260px; table-layout: fixed; }
 .workflow-history-table th, .workflow-history-table td { min-width: 0; }
 .workflow-history-table .workflow-col-file { width: 250px; }

@@ -17,13 +17,15 @@ export type Normalized={dataset:TransferDataset;code:string;regionCode:string|nu
 export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
 export const reviewDecisionFilters=['all','PENDING','ACCEPT','REJECT','IGNORE'] as const;
 export type ReviewDecisionFilter=(typeof reviewDecisionFilters)[number];
+export const reviewFindingFilters=['all','ERROR'] as const;
+export type ReviewFindingFilter=(typeof reviewFindingFilters)[number];
 export type BulkReviewResult={
  count:number;
  skipped:number;
  skippedExamples:{rowNumber:number;reason:string}[];
 };
 export type BatchSummary={id:string;filename:string;dataset:TransferDataset;sheet:string;changeMode:string;codeSystem:string;status:string;version:number;createdAt:string;approvedAt:string|null;approvedBy:string|null;creator:{name:string};counts:{total:number;valid:number;warning:number;error:number;accepted:number;rejected:number;pending:number;ignored:number;updates:number;inserts:number}};
-export type BatchDetail=BatchSummary&{columns:string[];mapping:Mapping;rows:StagedRow[];total:number;page:number;size:number};
+export type BatchDetail=BatchSummary&{columns:string[];mapping:Mapping;rows:StagedRow[];total:number;blockedTotal:number;reviewableTotal:number;page:number;size:number};
 export const sqlColumns=['id','dataset','sourceSheet','sourceRow','sourceFile','sourceCode','regionCode','sourceName','year','period','pillarId','indicator','unit','value','endValue','category','raw','issues','metadata'] as const;
 export const sqlPrefix=`INSERT INTO \`Observation\` (${sqlColumns.map(c=>`\`${c}\``).join(',')}) VALUES (`;
 export const sqlHeader='-- PRPDN-DATA-V1';

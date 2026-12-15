@@ -5,9 +5,9 @@ import {Button} from '@/components/ui/button';
 import {SelectField,StatusBadge} from '@/components/ui-patterns';
 import {Input} from '@/components/ui/input';
 import {Sheet,SheetContent,SheetHeader,SheetTitle,SheetDescription} from '@/components/ui/sheet';
-import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel,AlertDialogAction} from '@/components/ui/alert-dialog';
+import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel} from '@/components/ui/alert-dialog';
 import {api} from '@/lib/api-client';
-import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferRow,type Finding} from '@/lib/data-transfer';
+import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferRow,type Finding} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
 function RowFindings({findings}:{findings:Finding[]}){return findings.length?<ul className="workflow-findings">{findings.map((finding,index)=><li key={index} data-severity={finding.severity}><strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong><span>{finding.message}</span></li>)}</ul>:<p className="workflow-row-valid">Tidak ada temuan.</p>;}
 const dates=(value:string|null)=>value?new Date(value).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—';
@@ -29,15 +29,18 @@ function RowEditor({row,batch,onClose,onSaved,canReview}:{row:StagedRow;batch:Ba
    {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy} type="submit">{busy?'Menyimpan…':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
   </form><details><summary>Nilai sumber dan hasil normalisasi</summary><pre className="transfer-json">{JSON.stringify({original:row.original,corrected:row.corrected,normalized:row.normalized,reviewedBy:row.reviewedBy,reviewedAt:row.reviewedAt},null,2)}</pre></details><Button variant="outline" disabled={busy} onClick={onClose}>Tutup detail</Button></div></SheetContent></Sheet>;
 }
-type ReviewSelection={scope:string;all:boolean;ids:Set<string>};
+type ReviewSelection={scope:string;all:boolean;rows:Map<string,boolean>};
 type WorkspaceAction='COMMIT'|'REJECT_BATCH'|'ACCEPT_ROWS'|'REJECT_ROWS';
 const rowDecisionTones={PENDING:'warning',ACCEPT:'success',REJECT:'error',IGNORE:'neutral'} as const;
-const emptySelection:ReviewSelection={scope:'',all:false,ids:new Set()};
+const emptySelection:ReviewSelection={scope:'',all:false,rows:new Map()};
+const numberFormat=new Intl.NumberFormat('id-ID');
+const hasRowError=(row:StagedRow)=>row.status==='ERROR'||row.findings.some(finding=>finding.severity==='ERROR');
 
 export function ValidationWorkspace({id,review,approve,workspace='validation'}:{id:string;review:boolean;approve:boolean;workspace?:'import'|'validation'}){
  const [loaded,setLoaded]=useState<{batch:BatchDetail;request:string}|null>(null);
  const [page,setPage]=useState(1);
  const [decision,setDecision]=useState<ReviewDecisionFilter>('all');
+ const [finding,setFinding]=useState<ReviewFindingFilter>('all');
  const [error,setError]=useState('');
  const [refresh,setRefresh]=useState(0);
  const [selected,setSelected]=useState<StagedRow|null>(null);
@@ -48,14 +51,19 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
  const [feedback,setFeedback]=useState('');
  const [skippedReview,setSkippedReview]=useState<Pick<BulkReviewResult,'skipped'|'skippedExamples'>|null>(null);
  const pending=useRef(false);
- const detailUrl=`/api/admin/imports/${id}/?workspace=${workspace}&page=${page}&decision=${decision}`;
+ const resultRef=useRef<HTMLDivElement>(null);
+ const focusResult=useRef(false);
+ const detailUrl=`/api/admin/imports/${id}/?workspace=${workspace}&page=${page}&decision=${decision}&finding=${finding}`;
  const requestKey=`${detailUrl}#${refresh}`;
  const batch=loaded?.batch.id===id?loaded.batch:null;
  const loading=loaded?.request!==requestKey;
- const scope=batch?`${batch.id}:${batch.version}:${decision}`:'';
+ const scope=batch?`${batch.id}:${batch.version}:${decision}:${finding}`:'';
  const activeSelection=selection.scope===scope?selection:emptySelection;
- const reviewableTotal=batch&&decision!=='IGNORE'?Math.max(0,batch.total-(decision==='all'?batch.counts.ignored:0)):0;
- const selectedCount=activeSelection.all?Math.max(0,reviewableTotal-activeSelection.ids.size):activeSelection.ids.size;
+ const reviewableTotal=batch?.reviewableTotal??0;
+ const selectedCount=activeSelection.all?Math.max(0,reviewableTotal-activeSelection.rows.size):activeSelection.rows.size;
+ const manuallyBlocked=Array.from(activeSelection.rows.values()).filter(Boolean).length;
+ const blockedCount=activeSelection.all?Math.max(0,(batch?.blockedTotal??0)-manuallyBlocked):manuallyBlocked;
+ const acceptableCount=Math.max(0,selectedCount-blockedCount);
  const isAllSelected=reviewableTotal>0&&selectedCount===reviewableTotal;
  const canReview=!!batch&&review&&['REVIEW','READY'].includes(batch.status);
  const canApprove=!!batch&&approve&&['REVIEW','READY'].includes(batch.status);
@@ -71,11 +79,17 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
   return ()=>{live=false;};
  },[detailUrl,requestKey]);
 
- function toggleRow(id:string,checked:boolean){
-  const ids=new Set(activeSelection.ids);
-  if(checked!==activeSelection.all)ids.add(id);
-  else ids.delete(id);
-  setSelection({scope,all:activeSelection.all,ids});
+ function toggleRow(row:StagedRow,checked:boolean){
+  const rows=new Map(activeSelection.rows);
+  if(checked!==activeSelection.all)rows.set(row.id,hasRowError(row));
+  else rows.delete(row.id);
+  setSelection({scope,all:activeSelection.all,rows});
+ }
+
+ function changeFinding(value:ReviewFindingFilter){
+  setFinding(value);
+  setPage(1);
+  setSelection(emptySelection);
  }
 
  function openAction(nextAction:WorkspaceAction){
@@ -93,17 +107,18 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
   setError('');
   try{
    if(bulkAction){
-    const ids=Array.from(activeSelection.ids);
-    const target=activeSelection.all?{allMatching:true,rowDecisionFilter:decision,excludedRowIds:ids}:{rowIds:ids};
+    const ids=Array.from(activeSelection.rows.keys());
+    const target=activeSelection.all?{allMatching:true,rowDecisionFilter:decision,rowFindingFilter:finding,excludedRowIds:ids}:{rowIds:ids};
     const result=await api<BulkReviewResult>(`/api/admin/imports/${id}/bulk-review/`,'POST',{
      ...target,batchVersion:batch.version,expectedCount:selectedCount,decision:accepting?'ACCEPT':'REJECT',
     });
-    setFeedback(`${result.count.toLocaleString('id-ID')} baris ${accepting?'diterima':'ditolak'}.`);
+    setFeedback(accepting&&!result.count?'Tidak ada baris yang dapat diterima.':`${numberFormat.format(result.count)} baris ${accepting?'diterima':'ditolak'}.`);
     if(result.skipped)setSkippedReview({skipped:result.skipped,skippedExamples:result.skippedExamples});
    }else{
     await api(`/api/admin/imports/${id}/finish/`,'POST',{version:batch.version,action:action==='COMMIT'?'COMMIT':'REJECT',note});
     setFeedback(action==='COMMIT'?'Batch disetujui dan data disimpan.':'Batch ditolak.');
    }
+   focusResult.current=true;
    setAction(null);
    setSelection(emptySelection);
    setRefresh(value=>value+1);
@@ -135,25 +150,33 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
       setPage(1);
       setSelection(emptySelection);
      }} options={reviewDecisionFilters.map(value=>({value,label:value==='all'?'Semua keputusan':decisions[value]}))}/>
+     <SelectField label="Temuan sumber" value={finding} disabled={busy}
+      onValueChange={value=>changeFinding(value as ReviewFindingFilter)}
+      options={[{value:'all',label:'Semua temuan'},{value:'ERROR',label:'Ada kesalahan'}]}/>
     </div>
     {canReview&&<div className="workflow-actions workflow-bulk-toolbar">
      <label>
       <input type="checkbox" disabled={submittingDisabled||!reviewableTotal} checked={isAllSelected}
        ref={input=>{if(input)input.indeterminate=selectedCount>0&&!isAllSelected;}}
-       onChange={event=>setSelection({scope,all:event.target.checked,ids:new Set()})}/>
+       onChange={event=>setSelection({scope,all:event.target.checked,rows:new Map()})}/>
       <span>Pilih semua hasil di seluruh halaman ({loading?'…':reviewableTotal.toLocaleString('id-ID')})</span>
      </label>
      <span className="workflow-selection-count" role="status">{selectedCount.toLocaleString('id-ID')} dipilih</span>
-     <Button disabled={submittingDisabled||!selectedCount} onClick={()=>openAction('ACCEPT_ROWS')}>Terima pilihan</Button>
+     <Button disabled={submittingDisabled||!acceptableCount} onClick={()=>openAction('ACCEPT_ROWS')}>Terima pilihan</Button>
      <Button variant="outline" disabled={submittingDisabled||!selectedCount} onClick={()=>openAction('REJECT_ROWS')}>Tolak pilihan</Button>
+     {!loading&&blockedCount>0&&<div className="workflow-selection-warning">
+      <p role="status">{acceptableCount>0?`${numberFormat.format(acceptableCount)} baris siap diperiksa. ${numberFormat.format(blockedCount)} baris dengan kesalahan akan dilewati.`:`Semua ${numberFormat.format(blockedCount)} baris terpilih memiliki kesalahan. Koreksi atau tolak baris tersebut.`}</p>
+      {finding==='all'&&<Button variant="link" size="sm" disabled={busy} onClick={()=>changeFinding('ERROR')}>Lihat baris dengan kesalahan</Button>}
+     </div>}
     </div>}
-    {feedback&&<p className="workflow-feedback" role="status">{feedback}</p>}
-    {skippedReview&&<div className="workflow-review-result" aria-live="polite">
+    {feedback&&<div ref={resultRef} className="workflow-result-focus" tabIndex={-1}>
+     <p className="workflow-feedback" role="status">{feedback}</p>
+    {skippedReview&&<div className="workflow-review-result">
      <p><strong>{skippedReview.skipped.toLocaleString('id-ID')} baris dilewati.</strong> Keputusan sebelumnya tetap berlaku sampai baris diperiksa kembali.</p>
      <ul>{skippedReview.skippedExamples.map(row=><li key={row.rowNumber}><strong>Baris {row.rowNumber}:</strong> {row.reason}</li>)}</ul>
      {skippedReview.skipped>skippedReview.skippedExamples.length&&<p>Ditampilkan {skippedReview.skippedExamples.length} contoh. Lihat kolom Temuan sumber untuk melanjutkan tinjauan.</p>}
-     {batch.counts.pending>0&&decision!=='PENDING'&&<Button size="sm" variant="outline" disabled={submittingDisabled} onClick={()=>{setDecision('PENDING');setPage(1);setSelection(emptySelection);}}>Tampilkan yang belum ditinjau</Button>}
-    </div>}
+     {batch.counts.pending>0&&decision!=='PENDING'&&<Button size="sm" variant="outline" disabled={submittingDisabled} onClick={()=>{setDecision('PENDING');changeFinding('all');}}>Tampilkan yang belum ditinjau</Button>}
+    </div>}</div>}
     {batch.rows.length>0&&
      <div key={batch.page} className="table-scroll workflow-validation-scroll" tabIndex={0} role="region" aria-label="Baris validasi impor">
       <table className="data-table workflow-validation-table">
@@ -172,10 +195,10 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
        </tr></thead>
        <tbody>{batch.rows.map(row=>{
         const ignored=row.decision==='IGNORE';
-        const checked=!ignored&&(activeSelection.all!==activeSelection.ids.has(row.id));
+        const checked=!ignored&&(activeSelection.all!==activeSelection.rows.has(row.id));
         return <tr key={row.id} data-selected={checked}>
          {canReview&&<td><input type="checkbox" aria-label={`Pilih baris ${row.rowNumber}`} checked={checked}
-          disabled={ignored||submittingDisabled} onChange={event=>toggleRow(row.id,event.target.checked)}/></td>}
+          disabled={ignored||submittingDisabled} onChange={event=>toggleRow(row,event.target.checked)}/></td>}
          <td className="workflow-row-number">{row.rowNumber}</td>
          <td className="workflow-region">{row.normalized?.name||row.normalized?.code||'Belum dikenali'}<span className="table-secondary">{row.normalized?.code} · {row.normalized?.year||'Tahun kosong'}</span></td>
          <td className="number-cell workflow-value">{row.normalized?.value??'Kosong'}</td>
@@ -186,7 +209,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
        })}</tbody>
       </table>
      </div>}
-    {!loading&&!batch.rows.length&&<div className="data-empty"><h3>Tidak ada baris untuk keputusan ini</h3><p>Ubah filter keputusan untuk menampilkan baris lain pada batch.</p></div>}
+    {!loading&&!batch.rows.length&&<div className="data-empty"><h3>Tidak ada baris yang cocok</h3><p>Ubah filter untuk menampilkan baris lain pada batch.</p></div>}
     <Pagination page={batch.page} total={batch.total} size={batch.size} onPage={value=>{if(!submittingDisabled)setPage(value);}}/>
    </section>
    {canApprove&&<section className="workflow-confirm">
@@ -198,18 +221,23 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
    </section>}
    {selected&&<RowEditor key={`${selected.id}:${selected.version}`} row={selected} batch={batch} canReview={canReview} onClose={()=>setSelected(null)} onSaved={()=>setRefresh(v=>v+1)}/>}
    <AlertDialog open={!!action} onOpenChange={open=>{if(!open&&!busy){setAction(null);setError('');}}}>
-    <AlertDialogContent className="management-confirm" data-destructive={action==='REJECT_ROWS'||action==='REJECT_BATCH'} aria-busy={busy}>
+    <AlertDialogContent className="management-confirm" data-destructive={action==='REJECT_ROWS'||action==='REJECT_BATCH'} aria-busy={busy}
+     onCloseAutoFocus={event=>{
+      if(focusResult.current&&resultRef.current){event.preventDefault();resultRef.current.focus();}
+      focusResult.current=false;
+     }}>
      <AlertDialogHeader>
-      <AlertDialogTitle>{bulkAction?`${accepting?'Terima':'Tolak'} ${selectedCount.toLocaleString('id-ID')} baris terpilih?`:action==='COMMIT'?'Konfirmasi pembaruan data?':'Tolak batch ini?'}</AlertDialogTitle>
+      <AlertDialogTitle>{accepting?`Periksa ${numberFormat.format(acceptableCount)} baris untuk diterima?`:bulkAction?`Tolak ${numberFormat.format(selectedCount)} baris terpilih?`:action==='COMMIT'?'Konfirmasi pembaruan data?':'Tolak batch ini?'}</AlertDialogTitle>
       <AlertDialogDescription>{accepting?'Baris yang lolos pemeriksaan akan diterima. Baris yang masih bermasalah dilewati dan ditampilkan setelah proses selesai. Data analitis baru berubah setelah batch disetujui.':bulkAction?'Baris terpilih akan ditolak.':action==='COMMIT'?`${batch.counts.updates} record lama akan diperbarui dan ${batch.counts.inserts} record baru ditambahkan. ${batch.counts.ignored} baris identik dilewati.`:'Batch ditutup dan penolakannya dicatat dalam audit.'}</AlertDialogDescription>
      </AlertDialogHeader>
      {!bulkAction&&<label className="transfer-field"><span>Catatan persetujuan {action==='REJECT_BATCH'?'*':''}</span><textarea rows={3} maxLength={2000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)}/></label>}
      {error&&<p role="alert" className="workflow-error">{error}</p>}
+     {busy&&<p role="status">Sedang memproses keputusan. Hasil akan tampil setelah selesai.</p>}
      <AlertDialogFooter>
       <AlertDialogCancel disabled={busy}>Batal</AlertDialogCancel>
-      <AlertDialogAction variant={action==='REJECT_ROWS'||action==='REJECT_BATCH'?'destructive':'default'} disabled={busy||(action==='REJECT_BATCH'&&!note.trim())} onClick={event=>{event.preventDefault();void applyAction();}}>
+      <Button type="button" variant={action==='REJECT_ROWS'||action==='REJECT_BATCH'?'destructive':'default'} disabled={submittingDisabled||(accepting&&!acceptableCount)||(action==='REJECT_BATCH'&&!note.trim())} onClick={()=>void applyAction()}>
        {busy?'Memproses…':action==='COMMIT'?'Setujui & simpan':action==='REJECT_BATCH'?'Tolak batch':accepting?'Terima pilihan':'Tolak pilihan'}
-      </AlertDialogAction>
+      </Button>
      </AlertDialogFooter>
     </AlertDialogContent>
    </AlertDialog>
