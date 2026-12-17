@@ -16,7 +16,41 @@ const statuses:Record<string,string>={REVIEW:'Dalam tinjauan',READY:'Siap disetu
 export function BatchHistory({workspace}:{workspace:'import'|'validation'}){
  const [data,setData]=useState<{rows:BatchSummary[];total:number;size:number}|null>(null),[page,setPage]=useState(1),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true);
  useEffect(()=>{let live=true;api<{rows:BatchSummary[];total:number;size:number}>(`/api/admin/imports/?workspace=${workspace}&page=${page}`).then(r=>{if(live){setData(r);setError('');}}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[workspace,page,refresh]);
- return <section className="data-panel workflow-history"><div className="data-panel-heading"><div><h2>Riwayat import</h2><p>Batch tersimpan di database · waktu WIB</p></div><Button variant="outline" disabled={loading} onClick={()=>{setLoading(true);setRefresh(v=>v+1);}}>{loading?'Memuat…':'Muat ulang'}</Button></div>{error?<p className="workflow-error" role="alert">{error}</p>:!data?<p className="workflow-context" role="status">Memuat riwayat…</p>:<>{data.rows.length?<div className="table-scroll" tabIndex={0} role="region" aria-label="Riwayat import"><table className="data-table workflow-table workflow-history-table"><colgroup><col className="workflow-col-file"/><col className="workflow-col-owner"/><col className="workflow-col-total"/><col className="workflow-col-counts"/><col className="workflow-col-status"/><col className="workflow-col-approval"/><col className="workflow-col-detail"/></colgroup><thead><tr>{['Berkas / dataset','Pembuat / waktu','Baris','Diterima / ditolak / diabaikan','Status','Persetujuan','Detail'].map(c=><th key={c} scope="col">{c}</th>)}</tr></thead><tbody>{data.rows.map(b=><tr key={b.id}><td><strong className="table-primary">{b.filename}</strong><span className="table-secondary">{datasets[b.dataset]}</span></td><td>{b.creator.name}<span className="table-secondary">{dates(b.createdAt)}</span></td><td className="workflow-number">{b.counts.total}</td><td className="workflow-counts">{b.counts.accepted} / {b.counts.rejected} / {b.counts.ignored}</td><td className="workflow-status"><StatusBadge tone={b.status==='COMPLETED'?(b.counts.rejected?'warning':'success'):b.status==='REJECTED'?'error':'neutral'}>{b.status==='COMPLETED'&&b.counts.rejected?'Selesai · sebagian ditolak':statuses[b.status]||b.status}</StatusBadge><span className="table-secondary">{b.counts.pending} belum ditinjau</span></td><td>{dates(b.approvedAt)}<span className="table-secondary">{b.approvedBy||'Belum disetujui'}</span></td><td><Button variant="link" asChild><Link href={`/admin/${workspace==='validation'?'validation':'import'}/?batch=${b.id}`}>Buka batch</Link></Button></td></tr>)}</tbody></table></div>:<div className="data-empty"><h3>Belum ada batch import</h3><p>Unggah berkas pada Import Data untuk memulai tinjauan.</p></div>}<Pagination page={page} total={data.total} size={data.size} onPage={value=>{setLoading(true);setPage(value);}}/></>}</section>;
+ return <section className="data-panel workflow-history">
+  <div className="data-panel-heading">
+   <div><h2>Riwayat import</h2><p>Batch tersimpan di database · waktu WIB</p></div>
+   <Button variant="outline" disabled={loading} onClick={()=>{setLoading(true);setRefresh(v=>v+1);}}>{loading?'Memuat…':'Muat ulang'}</Button>
+  </div>
+  {error?<p className="workflow-error" role="alert">{error}</p>:!data?<p className="workflow-context" role="status">Memuat riwayat…</p>:<>
+   {data.rows.length?<div className="table-scroll workflow-history-scroll" tabIndex={0} role="region" aria-label="Riwayat import">
+    <table className="data-table workflow-history-table" role="table">
+     <colgroup>
+      <col className="workflow-col-file"/><col className="workflow-col-owner"/><col className="workflow-col-total"/>
+      <col className="workflow-col-counts"/><col className="workflow-col-status"/><col className="workflow-col-approval"/><col className="workflow-col-detail"/>
+     </colgroup>
+     <thead role="rowgroup"><tr role="row">
+      {['Berkas / dataset','Pembuat / waktu','Baris','Diterima / ditolak / diabaikan','Status','Persetujuan','Detail'].map(label=><th key={label} scope="col" role="columnheader">{label}</th>)}
+     </tr></thead>
+     <tbody role="rowgroup">{data.rows.map(batch=><tr key={batch.id} role="row">
+      <td role="cell" className="workflow-history-file"><strong className="table-primary">{batch.filename}</strong><span className="table-secondary">{datasets[batch.dataset]}</span></td>
+      <td role="cell"><span className="workflow-history-label" aria-hidden="true">Pembuat / waktu</span>{batch.creator.name}<span className="table-secondary">{dates(batch.createdAt)}</span></td>
+      <td role="cell" className="workflow-number"><span className="workflow-history-label" aria-hidden="true">Baris</span>{batch.counts.total}</td>
+      <td role="cell" className="workflow-counts"><span className="workflow-history-label" aria-hidden="true">Diterima / ditolak / diabaikan</span>{batch.counts.accepted} / {batch.counts.rejected} / {batch.counts.ignored}</td>
+      <td role="cell" className="workflow-status">
+       <span className="workflow-history-label" aria-hidden="true">Status</span>
+       <StatusBadge tone={batch.status==='COMPLETED'?(batch.counts.rejected?'warning':'success'):batch.status==='REJECTED'?'error':'neutral'}>
+        {batch.status==='COMPLETED'&&batch.counts.rejected?'Selesai · sebagian ditolak':statuses[batch.status]||batch.status}
+       </StatusBadge>
+       <span className="table-secondary">{batch.counts.pending} belum ditinjau</span>
+      </td>
+      <td role="cell"><span className="workflow-history-label" aria-hidden="true">Persetujuan</span>{dates(batch.approvedAt)}<span className="table-secondary">{batch.approvedBy||'Belum disetujui'}</span></td>
+      <td role="cell" className="workflow-history-detail"><Button variant="link" asChild><Link href={`/admin/${workspace}/?batch=${batch.id}`}>Buka batch</Link></Button></td>
+     </tr>)}</tbody>
+    </table>
+   </div>:<div className="data-empty"><h3>Belum ada batch import</h3><p>Unggah berkas pada Import Data untuk memulai tinjauan.</p></div>}
+   <Pagination page={page} total={data.total} size={data.size} onPage={value=>{setLoading(true);setPage(value);}}/>
+  </>}
+ </section>;
 }
 function RowEditor({row,batch,onClose,onSaved,canReview}:{row:StagedRow;batch:BatchDetail;onClose:()=>void;onSaved:()=>void;canReview:boolean}){
  const [draft,setDraft]=useState<TransferRow>(row.corrected??row.original),[note,setNote]=useState(row.reviewNote||''),[error,setError]=useState(''),[busy,setBusy]=useState(false);

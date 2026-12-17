@@ -61,18 +61,20 @@
 .workflow-selection-warning { flex-basis: 100%; color: #76500d; font-size: .875rem; }
 .workflow-selection-warning .ui-button { padding-inline: 0; }
 .workflow-result-focus { scroll-margin-block-start: 100px; }
-.workflow-history-table { width: 100%; min-width: 1260px; table-layout: fixed; }
-.workflow-history-table th, .workflow-history-table td { min-width: 0; }
-.workflow-history-table .workflow-col-file { width: 250px; }
-.workflow-history-table .workflow-col-owner { width: 190px; }
-.workflow-history-table .workflow-col-total { width: 82px; }
-.workflow-history-table .workflow-col-counts { width: 170px; }
-.workflow-history-table .workflow-col-status { width: 235px; }
-.workflow-history-table .workflow-col-approval { width: 210px; }
-.workflow-history-table .workflow-col-detail { width: 123px; }
-.workflow-history-table .workflow-number, .workflow-history-table .workflow-counts { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.workflow-history-table .workflow-status { white-space: nowrap; }
-.workflow-history-table .workflow-status .status-badge { display: inline-flex; width: max-content; max-width: 100%; white-space: nowrap; }
+.workflow-history-scroll { contain: inline-size; inline-size: 100%; }
+.workflow-history-table { width: 100%; table-layout: fixed; }
+.app-shell .data-page .workflow-history-table :is(th,td) { min-width: 0; padding-inline: 12px; white-space: normal; overflow-wrap: anywhere; }
+.workflow-history-table .workflow-col-file { width: 20%; }
+.workflow-history-table .workflow-col-owner { width: 16%; }
+.workflow-history-table .workflow-col-total { width: 8%; }
+.workflow-history-table .workflow-col-counts { width: 16%; }
+.workflow-history-table .workflow-col-status { width: 17%; }
+.workflow-history-table .workflow-col-approval { width: 13%; }
+.workflow-history-table .workflow-col-detail { width: 10%; }
+.workflow-history-table :is(.workflow-number,.workflow-counts) { font-variant-numeric: tabular-nums; }
+.workflow-history-table .status-badge { max-width: 100%; height: auto; white-space: normal; }
+.workflow-history-detail .ui-button { min-width: 0; max-width: 100%; height: auto; min-height: 36px; white-space: normal; }
+.workflow-history-label { display: none; }
 .workflow-checkbox { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
 .workflow-checkbox input { width: 17px; height: 17px; accent-color: #1769c2; }
 .workflow-checkbox input:focus-visible { outline: 3px solid #86b7ed; outline-offset: 4px; }
@@ -85,7 +87,7 @@
 .workflow-confirm p, .workflow-result p, .workflow-context { color: #58667b; font-size: 13px; line-height: 1.7; }
 .workflow-confirm p { margin-top: 6px; }
 .workflow-result { padding: 28px; display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
-.workflow-history { margin-top: 24px; }
+.workflow-history { margin-top: 24px; container: import-history / inline-size; }
 .workflow-history li { padding: 16px 20px; border-bottom: 1px solid #edf0f5; display: flex; flex-direction: column; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
 .workflow-history li:last-child { border: 0; }
 .workflow-history li span { color: #697386; }
@@ -94,6 +96,18 @@
 .workflow-review-result { display: grid; gap: 8px; margin: 0 12px 12px; padding: 12px 16px; background: #fff6e7; border-left: 3px solid #8b5a0d; color: #76500d; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .workflow-review-result ul { list-style: disc; padding-inline-start: 20px; }
 .workflow-review-result .ui-button { justify-self: start; }
+
+@container import-history (max-width: 790px) {
+  .app-shell .data-page .workflow-history-scroll { max-height: none; }
+  .workflow-history-table, .workflow-history-table tbody { display: block; }
+  .workflow-history-table colgroup { display: none; }
+  .workflow-history-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .workflow-history-table tbody tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 16px; padding: 16px; }
+  .workflow-history-table tbody tr + tr { border-top: 1px solid #d5e0eb; }
+  .app-shell .data-page .workflow-history-table tbody td { padding: 0; border: 0; }
+  .workflow-history-file, .workflow-history-detail { grid-column: 1 / -1; }
+  .workflow-history-label { display: block; margin-bottom: 3px; font-size: 12px; font-weight: 650; color: #52677c; }
+}
 /* Import/export workflows share the institutional management palette. */
 .workflow-page .workflow-steps { gap: 0; border: 1px solid #cbd9e6; border-radius: 6px; background: white; overflow: hidden; }
 .workflow-page .workflow-steps li { padding: 18px; border: 0; border-bottom: 3px solid transparent; color: #52677c; font-size: 13px; line-height: 1.6; }
