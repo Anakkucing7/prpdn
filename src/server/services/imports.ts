@@ -21,7 +21,7 @@ export function datasetPermission(actor:Actor,dataset:string,action:'view'|'mana
 const datasetSchema=z.enum(Object.keys(datasets) as [TransferDataset,...TransferDataset[]]);
 const mappingSchema=z.record(z.string(),z.string().max(191));
 function status(findings:Finding[]){return findings.some(f=>f.severity==='ERROR')?'ERROR':findings.length?'WARNING':'VALID';}
-function checkSource(batch:{filename:string;sheet:string;columns:unknown;dataset:string}){
+export function checkSource(batch:{filename:string;sheet:string;columns:unknown;dataset:string}){
  const columns=Array.isArray(batch.columns)?batch.columns.filter((column):column is string=>typeof column==='string'):[];
  const source=identifyImportSource(batch.filename,batch.sheet,columns);
  let issue:string|null=null;

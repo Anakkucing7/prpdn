@@ -2,6 +2,7 @@ import {authorize,sameOrigin,HttpError} from '@/server/access';
 import {apiError,body,json} from '@/server/http';
 import {parseUpload,importLimits} from '@/server/services/import-files';
 import {stageFile,batchDetail,batchHistory,reviewRow,reviewRows,finishBatch} from '@/server/services/imports';
+import {previewKfdMatches,applyKfdMatches} from '@/server/services/kfd-matching';
 import {db} from '@/server/db';
 import {effectivePermissions,permitted,type Permissions} from '@/lib/permissions';
 export const runtime='nodejs';
@@ -14,7 +15,8 @@ async function handle(request:Request,{params}:Context){
   if(path.length>2)throw new HttpError(404,'Layanan tidak ditemukan.');
   const action=path[1],write=request.method!=='GET';
   if(write)sameOrigin(request);
-  actor=await authorize(action==='review'||action==='bulk-review'||action==='finish'?'validation':new URL(request.url).searchParams.get('workspace')==='validation'?'validation':'import',action==='finish'?'approve':write?'manage':'view',request.headers);
+  const approval=action==='finish'||action==='kfd-matches';
+  actor=await authorize(approval||action==='review'||action==='bulk-review'?'validation':new URL(request.url).searchParams.get('workspace')==='validation'?'validation':'import',approval?'approve':write?'manage':'view',request.headers);
   if(request.method==='GET'&&path[0]==='config'){const permissions=effectivePermissions(actor.roleId,actor.role.permissions as Permissions);return json({...importLimits(),sql:actor.roleId==='super-admin',review:permitted(permissions,'validation','manage'),approve:['administrator','super-admin'].includes(actor.roleId)&&permitted(permissions,'validation','approve')});}
   if(request.method==='POST'&&path[0]==='upload'){
    const parsed=await parseUpload(request,actor.roleId==='super-admin');
@@ -26,6 +28,8 @@ async function handle(request:Request,{params}:Context){
   if(request.method==='GET'&&path.length===1)return json(await batchDetail(path[0],actor,new URL(request.url).searchParams));
   if(request.method==='PATCH'&&action==='review')return json(await reviewRow(path[0],await body(request),actor));
   if(request.method==='POST'&&action==='bulk-review')return json(await reviewRows(path[0],await body(request),actor));
+  if(request.method==='GET'&&action==='kfd-matches')return json(await previewKfdMatches(path[0],actor));
+  if(request.method==='POST'&&action==='kfd-matches')return json(await applyKfdMatches(path[0],await body(request),actor));
   if(request.method==='POST'&&action==='finish')return json(await finishBatch(path[0],await body(request),actor));
   throw new HttpError(405,'Operasi tidak tersedia.');
  }catch(error){

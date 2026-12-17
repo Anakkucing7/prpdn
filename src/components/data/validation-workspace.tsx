@@ -9,6 +9,7 @@ import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertD
 import {api,RequestError} from '@/lib/api-client';
 import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferRow,type Finding} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
+import {KfdMatchPreview} from './kfd-match-preview';
 function RowFindings({findings}:{findings:Finding[]}){return findings.length?<ul className="workflow-findings">{findings.map((finding,index)=><li key={index} data-severity={finding.severity}><strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong><span>{finding.message}</span></li>)}</ul>:<p className="workflow-row-valid">Tidak ada temuan.</p>;}
 const dates=(value:string|null)=>value?new Date(value).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—';
 const needsBatchReload=(error:unknown)=>error instanceof RequestError&&[0,409,502,503,504].includes(error.status);
@@ -217,6 +218,13 @@ function BatchReview({id,review,approve,workspace='validation'}:ValidationWorksp
     {batch.status==='COMPLETED'&&<p>Penyimpanan selesai: {batch.counts.accepted} perubahan diterapkan; {batch.counts.ignored} baris identik dilewati. Data yang ditolak tidak ditulis.</p>}
    </section>
    <dl className="workflow-summary">{[['Total baris',batch.counts.total],['Tanpa temuan',batch.counts.valid],['Ada peringatan',batch.counts.warning],['Ada kesalahan',batch.counts.error]].map(([label,count])=><div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
+   {canReview&&canApprove&&batch.dataset==='kfd'&&batch.counts.error>0&&batch.mapping.name&&<KfdMatchPreview key={batch.version} id={batch.id} disabled={submittingDisabled} onApplied={count=>{
+    setFeedback(`${numberFormat.format(count)} padanan disetujui.`);
+    setSkippedReview(null);
+    setSelection(emptySelection);
+    setRefresh(value=>value+1);
+    document.getElementById('validation-table-title')?.focus();
+   }}/>}
    <section className="data-panel workflow-validation-panel" aria-busy={loading&&!error}>
     <div className="data-panel-heading">
      <div><h2 id="validation-table-title" tabIndex={-1}>Baris validasi</h2><p>Temuan sumber, seperti nilai kosong, tetap tercatat setelah keputusan dibuat.</p></div>

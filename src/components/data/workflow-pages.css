@@ -42,6 +42,10 @@
 .workflow-filters > .ui-button { justify-self: end; }
 .workflow-validation-panel { min-inline-size: 0; max-inline-size: 100%; }
 .workflow-validation-scroll { contain: inline-size; inline-size: 100%; }
+.workflow-kfd-match-table { min-width: 680px; }
+.workflow-kfd-match-table td { vertical-align: top; }
+.workflow-kfd-match-table details { max-width: 28ch; margin-top: 6px; }
+.workflow-kfd-match-table summary { cursor: pointer; }
 .workflow-validation-table { width: 100%; min-width: 780px; table-layout: fixed; }
 .workflow-validation-table .workflow-col-select { width: 56px; }
 .workflow-validation-table .workflow-col-row { width: 64px; }

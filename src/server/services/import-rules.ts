@@ -29,6 +29,30 @@ export async function references(client:Client=db(),dataset?:string){
 type References=Awaited<ReturnType<typeof references>>;
 const text=(value:unknown)=>value===null||value===undefined?'':String(value).trim();
 const canonicalName=(value:string)=>value.toLocaleUpperCase('id').replace(/^(PROVINSI |PEMERINTAH |KABUPATEN |KAB\. ?|KOTA )+/,'').replace(/[.]/g,'').replace(/\s+/g,' ').trim().replace(/^DKI JAKARTA$/,'DAERAH KHUSUS IBUKOTA JAKARTA').replace(/^DI YOGYAKARTA$/,'DAERAH ISTIMEWA YOGYAKARTA');
+const normalizedCode=(code:string,system:'BPS'|'KEMENDAGRI')=>system==='KEMENDAGRI'&&/^\d{2}\.\d{2}$/.test(code)?code.replace('.',''):code.replace(/^(\d{2}|\d{4})[.,]0+$/,'$1');
+
+export function matchKfdRegion(raw:TransferRow,mapping:Mapping,refs:References,codeSystem:'BPS'|'KEMENDAGRI'){
+ if(!mapping.code||!mapping.name)return null;
+ const sourceCode=text(raw[mapping.code]),sourceName=text(raw[mapping.name]);
+ const name=canonicalName(sourceName);
+ if(!sourceCode||!name)return null;
+ const regionType=/^(?:PEMERINTAH\s+)?(KABUPATEN\b|KAB\.|KOTA\b|PROVINSI\b)/i.exec(sourceName)?.[1]?.toUpperCase();
+ const level=regionType==='KOTA'?'KOTA':regionType==='PROVINSI'?'PROV':regionType?'KAB':null;
+ const matches=new Map<string,{system:'BPS'|'KEMENDAGRI';targetCode:string;targetName:string}>();
+ for(const system of ['BPS','KEMENDAGRI'] as const){
+  const regionCode=refs.sourceRegions.get(`${system}:${normalizedCode(sourceCode,system)}`);
+  if(!regionCode)continue;
+  const region=refs.byRegionCode.get(regionCode),dimension=refs.geoDimensions.get(regionCode);
+  if(!region||!dimension||(level&&region.level!==level))continue;
+  if(![dimension.nameBps,dimension.nameDagri,region.name].some(alias=>canonicalName(alias)===name))continue;
+  const targetCode=String(codeSystem==='BPS'?dimension.codeBps:dimension.codeDagri);
+  if(refs.sourceRegions.get(`${codeSystem}:${targetCode}`)!==regionCode)continue;
+  if(!matches.has(regionCode)||system===codeSystem)matches.set(regionCode,{system,targetCode,targetName:region.name});
+ }
+ if(matches.size!==1)return null;
+ const match=[...matches.values()][0];
+ return {...match,sourceCode,sourceName,corrected:{...raw,[mapping.code]:match.targetCode,[mapping.name]:match.targetName}};
+}
 export function validateMapping(mapping:Mapping,columns:string[],dataset:TransferDataset){
  const selected=Object.values(mapping).filter(Boolean);
  if(Object.keys(mapping).some(k=>!datasetFields(dataset).includes(k as keyof Mapping))||selected.some(c=>!columns.includes(c))||new Set(selected).size!==selected.length||requiredFields(dataset).some(f=>!mapping[f]))throw new HttpError(422,'Petakan field wajib ke kolom sumber yang berbeda dan tersedia.');
@@ -54,7 +78,7 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
   return decimal.toFixed();
  };
  const rawCode=get('code');
- const code=codeSystem==='KEMENDAGRI'&&/^\d{2}\.\d{2}$/.test(rawCode)?rawCode.replace('.',''):rawCode.replace(/^(\d{2}|\d{4})[.,]0+$/,'$1');
+ const code=normalizedCode(rawCode,codeSystem);
  const regionCode=refs.sourceRegions.get(`${codeSystem}:${code}`);
  const region=regionCode?refs.byRegionCode.get(regionCode):undefined;
  const dimension=regionCode?refs.geoDimensions.get(regionCode):undefined;

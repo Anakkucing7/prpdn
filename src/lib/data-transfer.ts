@@ -78,6 +78,21 @@ export type BulkReviewResult={
  skipped:number;
  skippedExamples:{rowNumber:number;reason:string}[];
 };
+export type KfdMatchSuggestion={
+ rowId:string;
+ rowNumber:number;
+ year:number;
+ value:string|null;
+ sourceCode:string;
+ sourceName:string;
+ matchedSystem:'BPS'|'KEMENDAGRI';
+ targetCode:string;
+ targetName:string;
+ previousDecision:'PENDING'|'REJECT';
+ decision:'ACCEPT'|'IGNORE';
+ findings:Finding[];
+};
+export type KfdMatchPreview={version:number;fingerprint:string;codeSystem:'BPS'|'KEMENDAGRI';manualCount:number;suggestions:KfdMatchSuggestion[]};
 export type BatchSummary={id:string;filename:string;dataset:TransferDataset;sheet:string;changeMode:string;codeSystem:string;status:string;version:number;createdAt:string;approvedAt:string|null;approvedBy:string|null;creator:{name:string};replacementBatchId?:string|null;counts:{total:number;valid:number;warning:number;error:number;accepted:number;rejected:number;pending:number;ignored:number;updates:number;inserts:number}};
 export type BatchDetail=BatchSummary&{columns:string[];mapping:Mapping;sourceIssue:string|null;canManageDataset?:boolean;rows:StagedRow[];total:number;blockedTotal:number;reviewableTotal:number;page:number;size:number};
 export const sqlColumns=['id','dataset','sourceSheet','sourceRow','sourceFile','sourceCode','regionCode','sourceName','year','period','pillarId','indicator','unit','value','endValue','category','raw','issues','metadata'] as const;
