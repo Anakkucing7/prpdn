@@ -20,7 +20,7 @@ async function handle(request:Request,{params}:Context){
    const parsed=await parseUpload(request,actor.roleId==='super-admin');
    if(new URL(request.url).searchParams.get('stage')!=='true')return json(parsed);
    let mapping:unknown;try{mapping=JSON.parse(request.headers.get('x-column-mapping')||'{}');}catch{throw new HttpError(422,'Pemetaan kolom tidak valid.');}
-   return json(await stageFile(parsed,new URL(request.url).searchParams.get('dataset'),mapping,actor,new URL(request.url).searchParams.get('mode')||'REVIEW',new URL(request.url).searchParams.get('codeSystem')||'KEMENDAGRI'),201);
+   return json(await stageFile(parsed,new URL(request.url).searchParams.get('dataset'),mapping,actor,new URL(request.url).searchParams.get('mode')||'REVIEW',new URL(request.url).searchParams.get('codeSystem')??undefined),201);
   }
   if(request.method==='GET'&&!path.length)return json(await batchHistory(actor,Math.max(1,Math.min(100000,Number(new URL(request.url).searchParams.get('page'))||1))));
   if(request.method==='GET'&&path.length===1)return json(await batchDetail(path[0],actor,new URL(request.url).searchParams));

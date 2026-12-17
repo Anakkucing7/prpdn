@@ -60,7 +60,7 @@ function RowEditor({row,batch,onClose,onSaved,canReview}:{row:StagedRow;batch:Ba
  return <Sheet open onOpenChange={open=>{if(!open&&!busy)onClose();}}><SheetContent className="detail-sheet workflow-detail management-detail" onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings findings={row.findings}/>
   <form className="workflow-edit" aria-busy={busy} onSubmit={e=>{e.preventDefault();void save('ACCEPT');}}>{Object.entries(batch.mapping).filter(([,column])=>column).map(([field,column])=><label className="transfer-field" key={field}><span>{transferFields[field as keyof typeof transferFields]}</span><Input value={String(draft[column!]??'')} disabled={!editable||busy} onChange={e=>setDraft({...draft,[column!]:e.target.value})}/><small>Asli: {String(row.original[column!]??'Kosong')}</small></label>)}
    <label className="transfer-field"><span>Catatan tinjauan</span><textarea value={note} maxLength={2000} disabled={!editable||busy} onChange={e=>setNote(e.target.value)} rows={3}/><small>Wajib untuk koreksi, penolakan, atau nilai dengan peringatan.</small></label>
-   {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy} type="submit">{busy?'Menyimpan…':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
+   {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy||!!batch.sourceIssue} type="submit">{busy?'Menyimpan…':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
   </form><details><summary>Nilai sumber dan hasil normalisasi</summary><pre className="transfer-json">{JSON.stringify({original:row.original,corrected:row.corrected,normalized:row.normalized,reviewedBy:row.reviewedBy,reviewedAt:row.reviewedAt},null,2)}</pre></details><Button variant="outline" disabled={busy} onClick={onClose}>Tutup detail</Button></div></SheetContent></Sheet>;
 }
 type ReviewSelection={scope:string;all:boolean;rows:Map<string,boolean>};
@@ -97,7 +97,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
  const selectedCount=activeSelection.all?Math.max(0,reviewableTotal-activeSelection.rows.size):activeSelection.rows.size;
  const manuallyBlocked=Array.from(activeSelection.rows.values()).filter(Boolean).length;
  const blockedCount=activeSelection.all?Math.max(0,(batch?.blockedTotal??0)-manuallyBlocked):manuallyBlocked;
- const acceptableCount=Math.max(0,selectedCount-blockedCount);
+ const acceptableCount=batch?.sourceIssue?0:Math.max(0,selectedCount-blockedCount);
  const isAllSelected=reviewableTotal>0&&selectedCount===reviewableTotal;
  const canReview=!!batch&&review&&['REVIEW','READY'].includes(batch.status);
  const canApprove=!!batch&&approve&&['REVIEW','READY'].includes(batch.status);
@@ -168,6 +168,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
   <Button variant="link" asChild><Link href={`/admin/${workspace}/`}>Kembali ke riwayat</Link></Button>
   {error&&!action&&<div className="workflow-error" role="alert">{error}<Button variant="link" onClick={()=>{setError('');setRefresh(v=>v+1);}}>Muat ulang</Button></div>}
   {!batch?<p role="status" className="workflow-context">{error?'Batch belum tersedia.':'Memuat batch…'}</p>:<>
+   {batch.sourceIssue&&<div className="workflow-error" role="alert"><strong>Periksa dataset batch</strong><p>{batch.sourceIssue}</p><Button variant="link" asChild><Link href="/admin/import/">Unggah berkas yang sesuai</Link></Button></div>}
    <section className="data-panel workflow-result">
     <div className="workflow-badges"><StatusBadge tone={batch.status==='COMPLETED'?(batch.counts.rejected?'warning':'success'):batch.status==='REJECTED'?'error':'neutral'}>{batch.status==='COMPLETED'&&batch.counts.rejected?'Selesai · sebagian ditolak':statuses[batch.status]||batch.status}</StatusBadge><span className="muted-note">Versi {batch.version}</span></div>
     <h2>{batch.filename}</h2>
@@ -198,7 +199,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
      <span className="workflow-selection-count" role="status">{selectedCount.toLocaleString('id-ID')} dipilih</span>
      <Button disabled={submittingDisabled||!acceptableCount} onClick={()=>openAction('ACCEPT_ROWS')}>Terima pilihan</Button>
      <Button variant="outline" disabled={submittingDisabled||!selectedCount} onClick={()=>openAction('REJECT_ROWS')}>Tolak pilihan</Button>
-     {!loading&&blockedCount>0&&<div className="workflow-selection-warning">
+     {!loading&&!batch.sourceIssue&&blockedCount>0&&<div className="workflow-selection-warning">
       <p role="status">{acceptableCount>0?`${numberFormat.format(acceptableCount)} baris siap diperiksa. ${numberFormat.format(blockedCount)} baris dengan kesalahan akan dilewati.`:`Semua ${numberFormat.format(blockedCount)} baris terpilih memiliki kesalahan. Koreksi atau tolak baris tersebut.`}</p>
       {finding==='all'&&<Button variant="link" size="sm" disabled={busy} onClick={()=>changeFinding('ERROR')}>Lihat baris dengan kesalahan</Button>}
      </div>}
@@ -249,7 +250,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
    {canApprove&&<section className="workflow-confirm">
     <div><h2>Persetujuan batch</h2><p>Selesaikan tinjauan semua baris untuk menyetujui batch dan menyimpan data.</p></div>
     <div className="workflow-actions">
-     <Button disabled={submittingDisabled||batch.status!=='READY'} onClick={()=>openAction('COMMIT')}>Setujui &amp; simpan data</Button>
+     <Button disabled={submittingDisabled||batch.status!=='READY'||!!batch.sourceIssue} onClick={()=>openAction('COMMIT')}>Setujui &amp; simpan data</Button>
      <Button variant="outline" disabled={submittingDisabled} onClick={()=>openAction('REJECT_BATCH')}>Tolak batch</Button>
     </div>
    </section>}
