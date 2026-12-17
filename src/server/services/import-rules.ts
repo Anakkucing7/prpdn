@@ -1,7 +1,7 @@
 import 'server-only';
 import {createHash} from 'node:crypto';
 import {Prisma} from '@/generated/prisma/client';
-import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type Finding,type ImportRegionLevel,requiredFields,datasetFields} from '@/lib/data-transfer';
+import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type Finding,type ImportRegionLevel,type RegionMatchReason,requiredFields,datasetFields} from '@/lib/data-transfer';
 import {HttpError} from '../access';
 import {db} from '../db';
 type Client=Prisma.TransactionClient;
@@ -49,28 +49,70 @@ export function lookupImportRegion(code:string,system:'BPS'|'KEMENDAGRI',refs:Ge
  return region&&dimension?{region,dimension}:null;
 }
 
-function matchesRegionName(sourceName:string,region:Geography['regions'][number],dimension:{nameBps:string;nameDagri:string}){
+type RegionLookup=NonNullable<ReturnType<typeof lookupImportRegion>>;
+function matchesRegionName(sourceName:string,region:RegionLookup['region'],dimension:RegionLookup['dimension']){
  const level=nameLevel(sourceName),name=canonicalName(sourceName);
- return !!name&&(!level||region.level===level)&&[dimension.nameBps,dimension.nameDagri,region.name].some(alias=>canonicalName(alias)===name);
+ return !!name&&(!level||region.level===level)&&regionNames(region,dimension).includes(name);
+}
+
+const regionNames=(region:RegionLookup['region'],dimension:RegionLookup['dimension'])=>[region.name,dimension.nameBps,dimension.nameDagri].map(canonicalName);
+
+function oneEditApart(first:string,second:string){
+ if(first===second||Math.abs(first.length-second.length)>1)return false;
+ const [shorter,longer]=first.length<=second.length?[first,second]:[second,first];
+ let index=0;
+ while(index<shorter.length&&shorter[index]===longer[index])index++;
+ if(shorter.length!==longer.length)return shorter.slice(index)===longer.slice(index+1);
+ return shorter.slice(index+1)===longer.slice(index+1)||(
+  shorter[index]===longer[index+1]&&shorter[index+1]===longer[index]&&shorter.slice(index+2)===longer.slice(index+2)
+ );
+}
+
+function typoRegion(sourceCode:string,sourceName:string,refs:Geography,codeSystem:'BPS'|'KEMENDAGRI',registered:RegionLookup|null){
+ const name=canonicalName(sourceName),level=nameLevel(sourceName);
+ if(name.length<4||name.length>100)return null;
+ const exact:RegionLookup[]=[];
+ const similar:RegionLookup[]=[];
+ for(const region of refs.regions){
+  const dimension=refs.geoDimensions.get(region.code);
+  if(!dimension||(level&&region.level!==level))continue;
+  const names=regionNames(region,dimension);
+  if(names.includes(name))exact.push({region,dimension});
+  else if(registered&&names.some(alias=>oneEditApart(name,alias)))similar.push({region,dimension});
+ }
+ if(registered){
+  if(exact.length||similar.length!==1||similar[0].region.code!==registered.region.code)return null;
+  return {found:registered,reason:'NAME_TYPO' as const};
+ }
+ // The conflicting code may intentionally identify another region if it exists in either system.
+ if(exact.length!==1||(['BPS','KEMENDAGRI'] as const).some(system=>refs.sourceRegions.has(`${system}:${normalizedCode(sourceCode,system)}`)))return null;
+ const found=exact[0];
+ const targetCode=String(codeSystem==='BPS'?found.dimension.codeBps:found.dimension.codeDagri);
+ const code=normalizedCode(sourceCode,codeSystem);
+ return /^\d{1,5}$/.test(code)&&oneEditApart(code,targetCode)?{found,reason:'CODE_TYPO' as const}:null;
 }
 
 export function matchImportRegion(raw:TransferRow,mapping:Mapping,refs:Geography,codeSystem:'BPS'|'KEMENDAGRI'){
  if(!mapping.code||!mapping.name)return null;
  const sourceCode=text(raw[mapping.code]),sourceName=text(raw[mapping.name]);
  if(!sourceCode||!sourceName)return null;
- const matches=new Map<string,{system:'BPS'|'KEMENDAGRI';targetCode:string;targetName:string}>();
- for(const system of ['BPS','KEMENDAGRI'] as const){
-  const found=lookupImportRegion(sourceCode,system,refs);
-  if(!found||!matchesRegionName(sourceName,found.region,found.dimension))continue;
-  const {region,dimension}=found;
-  const regionCode=region.code;
-  const targetCode=String(codeSystem==='BPS'?dimension.codeBps:dimension.codeDagri);
-  if(refs.sourceRegions.get(`${codeSystem}:${targetCode}`)!==regionCode)continue;
-  if(!matches.has(regionCode)||system===codeSystem)matches.set(regionCode,{system,targetCode,targetName:region.name});
- }
- if(matches.size!==1)return null;
- const match=[...matches.values()][0];
- return {...match,sourceCode,sourceName,corrected:{...raw,[mapping.code]:match.targetCode,[mapping.name]:match.targetName}};
+ const alternateSystem=codeSystem==='BPS'?'KEMENDAGRI':'BPS';
+ const registered=lookupImportRegion(sourceCode,codeSystem,refs);
+ const alternate=lookupImportRegion(sourceCode,alternateSystem,refs);
+ const declaredMatch=registered&&matchesRegionName(sourceName,registered.region,registered.dimension)?registered:null;
+ const alternateMatch=alternate&&matchesRegionName(sourceName,alternate.region,alternate.dimension)?alternate:null;
+ if(declaredMatch&&alternateMatch&&declaredMatch.region.code!==alternateMatch.region.code)return null;
+
+ const system=declaredMatch||!alternateMatch?codeSystem:alternateSystem;
+ const exact=declaredMatch??alternateMatch;
+ const typo=exact?null:typoRegion(sourceCode,sourceName,refs,codeSystem,registered);
+ const found=exact??typo?.found;
+ if(!found)return null;
+ const targetCode=String(codeSystem==='BPS'?found.dimension.codeBps:found.dimension.codeDagri);
+ const targetName=found.region.name;
+ if(refs.sourceRegions.get(`${codeSystem}:${targetCode}`)!==found.region.code)return null;
+ const reason:RegionMatchReason=typo?.reason??'EXACT';
+ return {system,reason,targetCode,targetName,sourceCode,sourceName,corrected:{...raw,[mapping.code]:targetCode,[mapping.name]:targetName}};
 }
 export function validateMapping(mapping:Mapping,columns:string[],dataset:TransferDataset){
  const selected=Object.values(mapping).filter(Boolean);

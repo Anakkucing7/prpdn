@@ -68,7 +68,14 @@ export function suggestedMapping(columns:string[],dataset:TransferDataset,level?
 }
 export type Finding={severity:'ERROR'|'WARNING';code:string;message:string;field?:TransferField;hasRegionMatch?:boolean};
 export type Normalized={dataset:TransferDataset;code:string;regionCode:string|null;name:string;year:number;yearId:number|null;value:string|null;endValue:string|null;pillarId:number|null;indicator:string|null;unit:string|null;period:string|null;category:string|null;population:string|null;povertyLine:string|null};
-export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
+export type RegionMatchReason='EXACT'|'NAME_TYPO'|'CODE_TYPO';
+export const regionMatchReasonLabels:Record<RegionMatchReason,string>={
+ EXACT:'Kode dan nama cocok dengan master wilayah.',
+ NAME_TYPO:'Kodenya cocok. Nama di file tampak salah ketik.',
+ CODE_TYPO:'Namanya cocok. Kodenya tampak salah ketik dan kode dari file belum terdaftar.',
+};
+export type RegionCorrection={code:string;name:string;reason:RegionMatchReason};
+export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];regionCorrection?:RegionCorrection|null;status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
 export const reviewDecisionFilters=['all','PENDING','ACCEPT','REJECT','IGNORE'] as const;
 export type ReviewDecisionFilter=(typeof reviewDecisionFilters)[number];
 export const reviewFindingFilters=['all','ERROR'] as const;
@@ -86,6 +93,7 @@ export type RegionMatchSuggestion={
  sourceCode:string;
  sourceName:string;
  matchedSystem:'BPS'|'KEMENDAGRI';
+ reason?:RegionMatchReason;
  targetCode:string;
  kemendagriCode:string;
  targetName:string;

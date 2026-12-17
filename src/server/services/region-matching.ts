@@ -59,7 +59,7 @@ async function buildMatchPlan(tx:Prisma.TransactionClient,batch:ImportBatch){
 
   const suggestion:RegionMatchSuggestion={
    rowId:row.id,rowNumber:row.rowNumber,year:verified.normalized.year,value:verified.normalized.value,
-   sourceCode:match.sourceCode,sourceName:match.sourceName,matchedSystem:match.system,
+   sourceCode:match.sourceCode,sourceName:match.sourceName,matchedSystem:match.system,reason:match.reason,
    targetCode:match.targetCode,kemendagriCode:verified.normalized.regionCode,targetName:match.targetName,
    previousDecision:row.decision,decision:verified.identical?'IGNORE':'ACCEPT',findings:verified.findings,
   };

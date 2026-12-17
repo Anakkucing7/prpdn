@@ -125,7 +125,7 @@ export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  const batch=await db().importBatch.findUniqueOrThrow({where:{id},include:{creator:{select:{name:true}}}});
  const where:Prisma.ImportRowWhereInput={batchId:id,...(decision!=='all'?{decision}:{}),...(finding==='ERROR'?{status:'ERROR'}:{})};
  const reviewableWhere={AND:[where,{decision:{not:'IGNORE'}}]};
- const sourceIssue=checkSource(batch).issue;
+ const {issue:sourceIssue,level:sourceLevel}=checkSource(batch);
  const [total,reviewableTotal,blockedTotal,counts,links]=await Promise.all([
   db().importRow.count({where}),
   db().importRow.count({where:reviewableWhere}),
@@ -136,7 +136,7 @@ export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  const size=25;
  const page=Math.min(requestedPage,Math.max(1,Math.ceil(total/size)));
  const rows=await db().importRow.findMany({where,orderBy:{rowNumber:'asc'},take:size,skip:(page-1)*size});
- return {...batch,sourceIssue,replacementBatchId:links.get(id)??null,canManageDataset:hasDatasetPermission(actor,batch.dataset,'manage'),rows:await explainImportRows(batch,rows),total,reviewableTotal,blockedTotal,counts,page,size};
+ return {...batch,sourceIssue,replacementBatchId:links.get(id)??null,canManageDataset:hasDatasetPermission(actor,batch.dataset,'manage'),rows:await explainImportRows(batch,rows,sourceLevel),total,reviewableTotal,blockedTotal,counts,page,size};
 }
 async function acceptedRowsByIdentity(tx:Prisma.TransactionClient,batchId:string,excludingId?:string){
  const rows=await tx.importRow.findMany({where:{batchId,decision:'ACCEPT',...(excludingId?{id:{not:excludingId}}:{})},select:{id:true,rowNumber:true,normalized:true},orderBy:{rowNumber:'asc'}});

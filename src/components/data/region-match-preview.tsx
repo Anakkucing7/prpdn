@@ -4,7 +4,7 @@ import {useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {AlertDialog,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle} from '@/components/ui/alert-dialog';
 import {api,RequestError} from '@/lib/api-client';
-import type {RegionMatchPreview as Preview} from '@/lib/data-transfer';
+import {regionMatchReasonLabels,type RegionMatchPreview as Preview} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
 
 const countFormat=new Intl.NumberFormat('id-ID');
@@ -92,7 +92,11 @@ export function RegionMatchPreview({id,disabled,onApplied}:{id:string;disabled:b
       onChange={event=>setSelected(event.target.checked?new Set(rows.map(row=>row.rowId)):new Set())}/>
       Pilih semua usulan di seluruh halaman
      </label>
-     <Button type="button" disabled={!selected.size||disabled||busy||reloadRequired} onClick={()=>{setConfirm(true);setError('');}}>Setujui padanan ({countFormat.format(selected.size)})</Button>
+     <Button type="button" disabled={disabled||busy||reloadRequired} onClick={()=>{
+      if(!selected.size)setSelected(new Set(rows.map(row=>row.rowId)));
+      setConfirm(true);
+      setError('');
+     }}>{selected.size?`Perbaiki ${countFormat.format(selected.size)} saran terpilih`:'Perbaiki semua saran'}</Button>
     </>}
    </div>
    {rows.length>0?<>
@@ -102,9 +106,10 @@ export function RegionMatchPreview({id,disabled,onApplied}:{id:string;disabled:b
       <tbody>{rows.slice((page-1)*pageSize,page*pageSize).map(row=><tr key={row.rowId} data-selected={selected.has(row.rowId)}>
        <td><input type="checkbox" aria-label={`Pilih usulan untuk baris ${row.rowNumber}`} checked={selected.has(row.rowId)} disabled={disabled||busy||reloadRequired} onChange={event=>selectRow(row.rowId,event.target.checked)}/></td>
        <td>{row.rowNumber}<span className="table-secondary">{row.year}</span></td>
-       <td>{row.sourceName}<span className="table-secondary">{row.sourceCode} · cocok dengan {row.matchedSystem==='BPS'?'BPS':'Kemendagri'}</span></td>
+       <td>{row.sourceName}<span className="table-secondary">{row.sourceCode}</span></td>
        <td>{row.targetName}<span className="table-secondary">{row.targetCode}{preview.codeSystem==='BPS'&&` · kode Kemendagri di database ${row.kemendagriCode}`}</span></td>
        <td>{row.value??'Kosong'}<span className="table-secondary">{row.decision==='IGNORE'?'Identik · akan dilewati':'Akan diterima'}</span>
+        {row.reason&&<span className="table-secondary">{row.reason==='EXACT'?`Cocok dengan ${row.matchedSystem==='BPS'?'BPS':'Kemendagri'}.`:regionMatchReasonLabels[row.reason]}</span>}
         {row.previousDecision==='REJECT'&&<span className="table-secondary">Sebelumnya ditolak</span>}
         {row.findings.length>0&&<details><summary>{row.findings.length} peringatan</summary><ul>{row.findings.map((finding,index)=><li key={index}>{finding.message}</li>)}</ul></details>}
        </td>
@@ -117,13 +122,13 @@ export function RegionMatchPreview({id,disabled,onApplied}:{id:string;disabled:b
   <AlertDialog open={confirm} onOpenChange={open=>{if(!busy)setConfirm(open);}}>
    <AlertDialogContent className="management-confirm" aria-busy={busy}>
     <AlertDialogHeader>
-     <AlertDialogTitle>Setujui {countFormat.format(selected.size)} padanan wilayah?</AlertDialogTitle>
-     <AlertDialogDescription>{previouslyRejected>0&&`${countFormat.format(previouslyRejected)} baris terpilih sebelumnya ditolak. `}Koreksi dan keputusan akan dicatat di batch. Data analitis baru berubah setelah persetujuan batch.</AlertDialogDescription>
+     <AlertDialogTitle>Perbaiki kode dan nama di {countFormat.format(selected.size)} baris?</AlertDialogTitle>
+     <AlertDialogDescription>{previouslyRejected>0&&`${countFormat.format(previouslyRejected)} baris terpilih sebelumnya ditolak. `}Kode dan nama pada baris terpilih akan diperbaiki dan keputusan dicatat di batch. Data analitis baru berubah setelah persetujuan batch.</AlertDialogDescription>
     </AlertDialogHeader>
     {error&&<p className="workflow-error" role="alert">{error}</p>}
     <AlertDialogFooter>
      <AlertDialogCancel disabled={busy}>Batal</AlertDialogCancel>
-     {reloadRequired?<Button type="button" onClick={()=>void load()}>Muat ulang pratinjau</Button>:<Button type="button" disabled={busy||disabled||!selected.size} onClick={()=>void apply()}>{busy?'Menyimpan…':'Setujui padanan'}</Button>}
+     {reloadRequired?<Button type="button" onClick={()=>void load()}>Muat ulang pratinjau</Button>:<Button type="button" disabled={busy||disabled||!selected.size} onClick={()=>void apply()}>{busy?'Menyimpan…':'Simpan koreksi'}</Button>}
     </AlertDialogFooter>
    </AlertDialogContent>
   </AlertDialog>

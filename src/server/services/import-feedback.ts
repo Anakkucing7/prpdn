@@ -1,6 +1,6 @@
 import 'server-only';
 import type {ImportBatch,ImportRow} from '@/generated/prisma/client';
-import {transferFields,type Finding,type Mapping,type Normalized,type TransferField,type TransferRow} from '@/lib/data-transfer';
+import {transferFields,type Finding,type ImportRegionLevel,type Mapping,type Normalized,type RegionCorrection,type TransferField,type TransferRow} from '@/lib/data-transfer';
 import {db} from '../db';
 import {geographyReferences,identity,lookupImportRegion,matchImportRegion} from './import-rules';
 
@@ -51,9 +51,10 @@ function simpleMessage(finding:Finding,field:TransferField|undefined,raw:Transfe
  }
 }
 
-export async function explainImportRows(batch:ImportBatch,rows:ImportRow[]){
+export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourceLevel?:ImportRegionLevel){
  const codeSystem=batch.codeSystem==='BPS'?'BPS':'KEMENDAGRI';
  const codeLabel=codeSystem==='BPS'?'BPS':'Kemendagri';
+ const expectedLevel=['idsd-pillar','rpjmd'].includes(batch.dataset)?'PROV':sourceLevel;
  const mapping=batch.mapping as Mapping;
  const foundRows=rows.map(row=>({row,findings:row.findings as Finding[],raw:(row.corrected??row.original) as TransferRow,normalized:row.normalized as unknown as Normalized|null}));
  const currentKeys=foundRows.flatMap(({normalized,findings})=>normalized?.regionCode&&findings.some(finding=>existingIssues.has(finding.code))?[normalized]:[]);
@@ -72,42 +73,53 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[]){
   if(list)list.push(item);
   else matches.set(key,[item]);
  }
- return foundRows.map(({row,findings,raw,normalized})=>({...row,findings:findings.map(finding=>{
-  const field=fieldForFinding(finding,raw,mapping,batch.dataset);
-  let message=simpleMessage(finding,field,raw,mapping,batch.dataset);
-  let hasRegionMatch=false;
-  if(finding.code==='YEAR'&&mapping.year){
-   const year=String(raw[mapping.year]??'').trim();
-   if(availableYears.some(entry=>String(entry.id)===year||String(entry.year)===year))message=`Tahun atau ID waktu ${year} sekarang tersedia di database. Buka baris ini dan periksa ulang.`;
-  }
-  if(geography&&regionIssues.has(finding.code)){
-   const code=String(raw[mapping.code??'']??'').trim();
-   const name=display(raw[mapping.name??'']);
-   const master=lookupImportRegion(code,codeSystem,geography);
+ return foundRows.map(({row,findings,raw,normalized})=>{
+  let regionCorrection:RegionCorrection|null=null;
+  if(geography&&findings.some(finding=>finding.severity==='ERROR'&&['REGION','REGION_NAME'].includes(finding.code))){
    const candidate=matchImportRegion(raw,mapping,geography,codeSystem);
-   if(finding.code==='REGION_NAME'||finding.code==='REGION'){
-    message=master?`Kode ${codeLabel} ${code} di database adalah ${master.region.name}. Nama di file tertulis “${name}”.`:
-     code?`Kode ${codeLabel} ${code} untuk “${name}” belum ditemukan di database.`:'Isi kode wilayah dari sumber data.';
-    if(candidate){
-     message+=` Padanan di database ${candidate.targetName}, kode ${codeLabel} ${candidate.targetCode}.`;
-     hasRegionMatch=true;
-    }
-    else if(code)message+=' Pastikan kabupaten/kota atau provinsi pemilik nilai, lalu perbaiki kode dan nama di baris ini.';
-   }else if(finding.code==='LEVEL'){
-    message=master?`${master.region.name} di database tercatat sebagai ${master.region.level==='PROV'?'provinsi':master.region.level==='KOTA'?'kota':'kabupaten'}. Periksa apakah wilayah ini sesuai dengan tingkat wilayah pada dataset dan sheet.`:'Tingkat wilayah pada baris ini berbeda dari dataset. Periksa kode dan nama wilayah.';
-   }else message='Provinsi induk untuk kode ini belum ditemukan di database. Periksa wilayah dan provinsi induknya.';
+   if(candidate){
+    const region=lookupImportRegion(candidate.targetCode,codeSystem,geography)?.region;
+    const level=region?.level==='PROV'?'PROV':'KABKOTA';
+    if(region&&(!expectedLevel||level===expectedLevel))regionCorrection={code:candidate.targetCode,name:candidate.targetName,reason:candidate.reason};
+   }
   }
-  if(normalized&&existingIssues.has(finding.code)){
-   const current=matches.get(identity(normalized))??[];
-   if(current.length>1)message='Ada lebih dari satu data tersimpan untuk identitas ini. Tim kurasi perlu memeriksa data ganda sebelum baris bisa diterima.';
-   else if(current.length===1&&finding.code==='DB_CONFLICT'){
-    const old=current[0];
-    message=`Data ${normalized.name} tahun ${normalized.year} sudah ada. Nilai di database ${display(old.value)} dan nilai di file ${display(normalized.value)}.`;
-    if(old.category!==normalized.category)message+=` Kategori di database “${display(old.category)}” dan kategori di file “${display(normalized.category)}”.`;
-    if(old.endValue?.toString()!==normalized.endValue&&normalized.endValue!==null)message+=` Nilai akhir di database ${display(old.endValue)} dan nilai akhir di file ${display(normalized.endValue)}.`;
-    message+=' Pembaruan berlaku setelah batch disetujui.';
-   }else message='Data yang sebelumnya ditemukan sudah berubah atau dihapus. Buka baris ini untuk memeriksa ulang sebelum menerimanya.';
-  }
-  return {...finding,field,hasRegionMatch,message};
- })}));
+  const explainedFindings=findings.map(finding=>{
+   const field=fieldForFinding(finding,raw,mapping,batch.dataset);
+   let message=simpleMessage(finding,field,raw,mapping,batch.dataset);
+   let hasRegionMatch=false;
+   if(finding.code==='YEAR'&&mapping.year){
+    const year=String(raw[mapping.year]??'').trim();
+    if(availableYears.some(entry=>String(entry.id)===year||String(entry.year)===year))message=`Tahun atau ID waktu ${year} sekarang tersedia di database. Buka baris ini dan periksa ulang.`;
+   }
+   if(geography&&regionIssues.has(finding.code)){
+    const code=String(raw[mapping.code??'']??'').trim();
+    const name=display(raw[mapping.name??'']);
+    const master=lookupImportRegion(code,codeSystem,geography);
+    if(finding.code==='REGION_NAME'||finding.code==='REGION'){
+     message=master?`Kode ${codeLabel} ${code} di database adalah ${master.region.name}. Nama di file tertulis “${name}”.`:
+      code?`Kode ${codeLabel} ${code} untuk “${name}” belum ditemukan di database.`:'Isi kode wilayah dari sumber data.';
+     if(regionCorrection){
+      message+=` Saran dari master wilayah ${regionCorrection.name}, kode ${codeLabel} ${regionCorrection.code}.`;
+      hasRegionMatch=true;
+     }
+     else if(code)message+=' Pastikan kabupaten/kota atau provinsi pemilik nilai, lalu perbaiki kode dan nama di baris ini.';
+    }else if(finding.code==='LEVEL'){
+     message=master?`${master.region.name} di database tercatat sebagai ${master.region.level==='PROV'?'provinsi':master.region.level==='KOTA'?'kota':'kabupaten'}. Periksa apakah wilayah ini sesuai dengan tingkat wilayah pada dataset dan sheet.`:'Tingkat wilayah pada baris ini berbeda dari dataset. Periksa kode dan nama wilayah.';
+    }else message='Provinsi induk untuk kode ini belum ditemukan di database. Periksa wilayah dan provinsi induknya.';
+   }
+   if(normalized&&existingIssues.has(finding.code)){
+    const current=matches.get(identity(normalized))??[];
+    if(current.length>1)message='Ada lebih dari satu data tersimpan untuk identitas ini. Tim kurasi perlu memeriksa data ganda sebelum baris bisa diterima.';
+    else if(current.length===1&&finding.code==='DB_CONFLICT'){
+     const old=current[0];
+     message=`Data ${normalized.name} tahun ${normalized.year} sudah ada. Nilai di database ${display(old.value)} dan nilai di file ${display(normalized.value)}.`;
+     if(old.category!==normalized.category)message+=` Kategori di database “${display(old.category)}” dan kategori di file “${display(normalized.category)}”.`;
+     if(old.endValue?.toString()!==normalized.endValue&&normalized.endValue!==null)message+=` Nilai akhir di database ${display(old.endValue)} dan nilai akhir di file ${display(normalized.endValue)}.`;
+     message+=' Pembaruan berlaku setelah batch disetujui.';
+    }else message='Data yang sebelumnya ditemukan sudah berubah atau dihapus. Buka baris ini untuk memeriksa ulang sebelum menerimanya.';
+   }
+   return {...finding,field,hasRegionMatch,message};
+  });
+  return {...row,regionCorrection,findings:explainedFindings};
+ });
 }

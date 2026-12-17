@@ -7,7 +7,7 @@ import {Input} from '@/components/ui/input';
 import {Sheet,SheetContent,SheetHeader,SheetTitle,SheetDescription} from '@/components/ui/sheet';
 import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel} from '@/components/ui/alert-dialog';
 import {api,RequestError} from '@/lib/api-client';
-import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferField,type TransferRow,type Mapping} from '@/lib/data-transfer';
+import {datasets,transferFields,reviewDecisionFilters,regionMatchReasonLabels,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferField,type TransferRow,type Mapping} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
 import {RegionMatchPreview} from './region-match-preview';
 
@@ -88,15 +88,39 @@ export function BatchHistory({workspace}:{workspace:'import'|'validation'}){
 function RowEditor({row,batch,initialField,onClose,onSaved,canReview,showMaster}:{row:StagedRow;batch:BatchDetail;initialField?:TransferField;onClose:()=>void;onSaved:()=>void;canReview:boolean;showMaster:boolean}){
  const [draft,setDraft]=useState<TransferRow>(row.corrected??row.original),[note,setNote]=useState(row.reviewNote||''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [reloadRequired,setReloadRequired]=useState(false);
+ const [usedSuggestion,setUsedSuggestion]=useState(false);
  const editable=canReview&&row.decision!=='IGNORE'&&!reloadRequired;
+ const {code:codeColumn,name:nameColumn}=batch.mapping;
+ const suggestion=row.regionCorrection;
+ const showSuggestion=editable&&!!suggestion&&!!codeColumn&&!!nameColumn;
+ const suggestionFilled=showSuggestion&&usedSuggestion&&String(draft[codeColumn]??'')===suggestion.code&&String(draft[nameColumn]??'')===suggestion.name;
+ const suggestionButtonId=`${rowEditId(row.id)}-suggestion`;
  const pending=useRef(false);
+ function focusEditor(field?:TransferField){
+  focusTarget(showSuggestion&&!suggestionFilled&&(field==='code'||field==='name')?suggestionButtonId:rowEditId(row.id,field));
+ }
+ function fillRegion(){
+  if(!showSuggestion||suggestionFilled||busy)return;
+  setDraft(current=>({...current,[codeColumn]:suggestion.code,[nameColumn]:suggestion.name}));
+  setNote(current=>current.trim()?current:'Kode dan nama wilayah disesuaikan dengan master PRPDN.');
+  setUsedSuggestion(true);
+  focusTarget(rowEditId(row.id,'code'));
+ }
  async function save(decision:string){if(!editable||pending.current)return;pending.current=true;setBusy(true);setError('');try{await api(`/api/admin/imports/${batch.id}/review/`,'PATCH',{batchVersion:batch.version,rowId:row.id,version:row.version,decision,reviewNote:note,...(JSON.stringify(draft)!==JSON.stringify(row.corrected??row.original)?{corrected:draft}:{})});onSaved();onClose();}catch(e){setError(e instanceof Error?e.message:'Penyimpanan gagal.');setReloadRequired(needsBatchReload(e));}finally{pending.current=false;setBusy(false);}}
  return <Sheet open onOpenChange={open=>{if(!open&&!busy)onClose();}}><SheetContent className="detail-sheet workflow-detail management-detail"
-  onOpenAutoFocus={event=>{if(editable&&initialField){event.preventDefault();focusTarget(rowEditId(row.id,initialField));}}}
-  onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings row={row} mapping={batch.mapping} onEdit={editable?field=>focusTarget(rowEditId(row.id,field)):undefined} showMaster={showMaster}/>
-  <form id={rowEditId(row.id)} tabIndex={-1} className="workflow-edit" aria-busy={busy} onSubmit={e=>{e.preventDefault();void save('ACCEPT');}}>{Object.entries(batch.mapping).filter(([,column])=>column).map(([field,column])=><label className="transfer-field" key={field}><span>{transferFields[field as TransferField]}</span><Input id={rowEditId(row.id,field as TransferField)} value={String(draft[column!]??'')} disabled={!editable||busy} onChange={e=>setDraft({...draft,[column!]:e.target.value})}/><small>Asli: {String(row.original[column!]??'Kosong')}</small></label>)}
+  onOpenAutoFocus={event=>{if(editable&&initialField){event.preventDefault();focusEditor(initialField);}}}
+  onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings row={row} mapping={batch.mapping} onEdit={editable?focusEditor:undefined} showMaster={showMaster}/>
+  <form id={rowEditId(row.id)} tabIndex={-1} className="workflow-edit" aria-busy={busy} onSubmit={e=>{e.preventDefault();void save('ACCEPT');}}>
+   {showSuggestion&&<section className="workflow-edit-suggestion" aria-labelledby={`${suggestionButtonId}-title`}>
+    <h3 id={`${suggestionButtonId}-title`}>Saran dari master wilayah</h3>
+    <p><strong>{suggestion.code} · {suggestion.name}</strong></p>
+    <p>{regionMatchReasonLabels[suggestion.reason]}</p>
+    <Button id={suggestionButtonId} type="button" size="sm" disabled={busy||suggestionFilled} onClick={fillRegion}>Perbaiki kode dan nama</Button>
+    {suggestionFilled&&<p role="status">Kode dan nama sudah diisi. Klik Koreksi &amp; terima untuk menyimpan.</p>}
+   </section>}
+   {Object.entries(batch.mapping).filter(([,column])=>column).map(([field,column])=><label className="transfer-field" key={field}><span>{transferFields[field as TransferField]}</span><Input id={rowEditId(row.id,field as TransferField)} value={String(draft[column!]??'')} disabled={!editable||busy} onChange={e=>setDraft({...draft,[column!]:e.target.value})}/><small>Asli: {String(row.original[column!]??'Kosong')}</small></label>)}
    <label className="transfer-field"><span>Catatan tinjauan</span><textarea value={note} maxLength={2000} disabled={!editable||busy} onChange={e=>setNote(e.target.value)} rows={3}/><small>Wajib untuk koreksi, penolakan, atau nilai dengan peringatan.</small></label>
-   {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy} type="submit">{busy?'Menyimpan…':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
+   {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy} type="submit">{busy?'Menyimpan…':suggestionFilled?'Koreksi & terima':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
    {reloadRequired&&<Button type="button" onClick={()=>{onClose();onSaved();}}>Muat ulang batch</Button>}
   </form><details><summary>Nilai sumber dan hasil normalisasi</summary><pre className="transfer-json">{JSON.stringify({original:row.original,corrected:row.corrected,normalized:row.normalized,reviewedBy:row.reviewedBy,reviewedAt:row.reviewedAt},null,2)}</pre></details><Button variant="outline" disabled={busy} onClick={onClose}>Tutup detail</Button></div></SheetContent></Sheet>;
 }
