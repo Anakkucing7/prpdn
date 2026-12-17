@@ -5,12 +5,10 @@ import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type 
 import {HttpError} from '../access';
 import {db} from '../db';
 type Client=Prisma.TransactionClient;
-export async function references(client:Client=db(),dataset?:string){
- const [regions,regionCodes,years,dimensionYears,pillars,indicators,observations,provinceDimensions,municipalityDimensions]=await Promise.all([
+export async function geographyReferences(client:Client=db()){
+ const [regions,regionCodes,provinceDimensions,municipalityDimensions]=await Promise.all([
   client.region.findMany({select:{code:true,name:true,level:true,provinceCode:true,metadata:true}}),
   client.regionCode.findMany({where:{verified:true},select:{system:true,code:true,regionCode:true}}),
-  client.year.findMany(),client.dimTime.findMany(),client.dimPillarIdsd.findMany({select:{id:true}}),client.indicator.findMany(),
-  client.observation.findMany({where:dataset?{dataset}:{},select:{dataset:true,regionCode:true,sourceCode:true,sourceName:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true,raw:true}}),
   client.dimProvince.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true}}),
   client.dimMunicipality.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true}}),
  ]);
@@ -21,30 +19,51 @@ export async function references(client:Client=db(),dataset?:string){
   sourceRegions.set(`KEMENDAGRI:${code}`,code);
  }
  const byRegionCode=new Map(regions.map(region=>[region.code,region]));
+ return {regions,sourceRegions,geoDimensions,byRegionCode};
+}
+export async function references(client:Client=db(),dataset?:string){
+ const [geography,years,dimensionYears,pillars,indicators,observations]=await Promise.all([
+  geographyReferences(client),client.year.findMany(),client.dimTime.findMany(),client.dimPillarIdsd.findMany({select:{id:true}}),client.indicator.findMany(),
+  client.observation.findMany({where:dataset?{dataset}:{},select:{dataset:true,regionCode:true,sourceCode:true,sourceName:true,year:true,period:true,pillarId:true,indicator:true,unit:true,category:true,value:true,endValue:true,id:true,raw:true}}),
+ ]);
  const curatedYears=new Map(dimensionYears.map(row=>[row.year,row.id]));
  const knownYears=new Map<number,{id:number|null;year:number;sequence:number|null;sourceRow:number|null;provenance:string|null}>(years.map(y=>[y.year,{id:y.id,year:y.year,sequence:y.sequence,sourceRow:y.sourceRow,provenance:y.provenance}]));for(const y of dimensionYears)if(!knownYears.has(y.year))knownYears.set(y.year,{id:null,year:y.year,sequence:y.rpjmdYear,sourceRow:null,provenance:'dim_waktu'});
  const observationsByKey=new Map<string,typeof observations>();for(const row of observations){const key=identity(row);observationsByKey.set(key,[...(observationsByKey.get(key)??[]),row]);}
- return {regions,byRegionCode,sourceRegions,geoDimensions,curatedYears,years:[...knownYears.values()],pillars,indicators,observations,observationsByKey};
+ return {...geography,curatedYears,years:[...knownYears.values()],pillars,indicators,observations,observationsByKey};
 }
 type References=Awaited<ReturnType<typeof references>>;
 const text=(value:unknown)=>value===null||value===undefined?'':String(value).trim();
-const canonicalName=(value:string)=>value.toLocaleUpperCase('id').replace(/^(PROVINSI |PEMERINTAH |KABUPATEN |KAB\. ?|KOTA )+/,'').replace(/[.]/g,'').replace(/\s+/g,' ').trim().replace(/^DKI JAKARTA$/,'DAERAH KHUSUS IBUKOTA JAKARTA').replace(/^DI YOGYAKARTA$/,'DAERAH ISTIMEWA YOGYAKARTA');
+const canonicalName=(value:string)=>value.toLocaleUpperCase('id').trim().replace(/^(?:PROVINSI\s+|PEMERINTAH\s+|KABUPATEN\s+|KAB\.\s*|KAB\s+|KOTA\s+)+/,'').replace(/[.]/g,'').replace(/\s+/g,' ').trim().replace(/^DKI JAKARTA$/,'DAERAH KHUSUS IBUKOTA JAKARTA').replace(/^DI YOGYAKARTA$/,'DAERAH ISTIMEWA YOGYAKARTA').replace(/\s/g,'');
 const normalizedCode=(code:string,system:'BPS'|'KEMENDAGRI')=>system==='KEMENDAGRI'&&/^\d{2}\.\d{2}$/.test(code)?code.replace('.',''):code.replace(/^(\d{2}|\d{4})[.,]0+$/,'$1');
 
-export function matchKfdRegion(raw:TransferRow,mapping:Mapping,refs:References,codeSystem:'BPS'|'KEMENDAGRI'){
+function nameLevel(name:string){
+ const prefix=/^(?:PEMERINTAH\s+)?(KABUPATEN\b|KAB\.|KAB\b|KOTA\b|PROVINSI\b)/i.exec(name)?.[1]?.toUpperCase();
+ return prefix==='KOTA'?'KOTA':prefix==='PROVINSI'?'PROV':prefix?'KAB':null;
+}
+
+type Geography=Awaited<ReturnType<typeof geographyReferences>>;
+export function lookupImportRegion(code:string,system:'BPS'|'KEMENDAGRI',refs:Geography){
+ const regionCode=refs.sourceRegions.get(`${system}:${normalizedCode(code,system)}`);
+ const region=regionCode?refs.byRegionCode.get(regionCode):undefined;
+ const dimension=regionCode?refs.geoDimensions.get(regionCode):undefined;
+ return region&&dimension?{region,dimension}:null;
+}
+
+function matchesRegionName(sourceName:string,region:Geography['regions'][number],dimension:{nameBps:string;nameDagri:string}){
+ const level=nameLevel(sourceName),name=canonicalName(sourceName);
+ return !!name&&(!level||region.level===level)&&[dimension.nameBps,dimension.nameDagri,region.name].some(alias=>canonicalName(alias)===name);
+}
+
+export function matchImportRegion(raw:TransferRow,mapping:Mapping,refs:Geography,codeSystem:'BPS'|'KEMENDAGRI'){
  if(!mapping.code||!mapping.name)return null;
  const sourceCode=text(raw[mapping.code]),sourceName=text(raw[mapping.name]);
- const name=canonicalName(sourceName);
- if(!sourceCode||!name)return null;
- const regionType=/^(?:PEMERINTAH\s+)?(KABUPATEN\b|KAB\.|KOTA\b|PROVINSI\b)/i.exec(sourceName)?.[1]?.toUpperCase();
- const level=regionType==='KOTA'?'KOTA':regionType==='PROVINSI'?'PROV':regionType?'KAB':null;
+ if(!sourceCode||!sourceName)return null;
  const matches=new Map<string,{system:'BPS'|'KEMENDAGRI';targetCode:string;targetName:string}>();
  for(const system of ['BPS','KEMENDAGRI'] as const){
-  const regionCode=refs.sourceRegions.get(`${system}:${normalizedCode(sourceCode,system)}`);
-  if(!regionCode)continue;
-  const region=refs.byRegionCode.get(regionCode),dimension=refs.geoDimensions.get(regionCode);
-  if(!region||!dimension||(level&&region.level!==level))continue;
-  if(![dimension.nameBps,dimension.nameDagri,region.name].some(alias=>canonicalName(alias)===name))continue;
+  const found=lookupImportRegion(sourceCode,system,refs);
+  if(!found||!matchesRegionName(sourceName,found.region,found.dimension))continue;
+  const {region,dimension}=found;
+  const regionCode=region.code;
   const targetCode=String(codeSystem==='BPS'?dimension.codeBps:dimension.codeDagri);
   if(refs.sourceRegions.get(`${codeSystem}:${targetCode}`)!==regionCode)continue;
   if(!matches.has(regionCode)||system===codeSystem)matches.set(regionCode,{system,targetCode,targetName:region.name});
@@ -68,24 +87,24 @@ export function identity(row:{dataset:string;code?:string;regionCode?:string|nul
 export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDataset,refs:References,codeSystem:'BPS'|'KEMENDAGRI'='KEMENDAGRI',expectedLevel?:ImportRegionLevel){
  const get=(field:keyof Mapping)=>text(raw[mapping[field]||'']);
  const findings:Finding[]=[];
- const issue=(severity:Finding['severity'],code:string,message:string)=>findings.push({severity,code,message});
+ const issue=(severity:Finding['severity'],code:string,message:string,field?:Finding['field'])=>findings.push({severity,code,message,...(field?{field}:{})});
  const numeric=(field:keyof Mapping,required=false)=>{
-  const value=get(field);if(!value){if(required)issue('WARNING','MISSING_VALUE','Nilai kosong dipertahankan sebagai NULL; tinjau sebelum menerima.');return null;}
-  if(!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)){issue('ERROR','NUMBER',`${field}: gunakan angka desimal tanpa pemisah ribuan.`);return null;}
+  const value=get(field);if(!value){if(required)issue('WARNING','MISSING_VALUE','Nilai di file kosong. Jika diterima, nilai akan disimpan kosong.',field);return null;}
+  if(!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)){issue('ERROR','NUMBER',`${field}: gunakan angka desimal tanpa pemisah ribuan.`,field);return null;}
   const decimal=new Prisma.Decimal(value.replace(',','.'));
-  if(decimal.abs().gte('100000000000000')){issue('ERROR','PRECISION',`${field}: maksimum 14 digit bulat.`);return null;}
-  if(decimal.decimalPlaces()>10){issue('WARNING','PRECISION',`${field}: dibulatkan ke 10 digit desimal sesuai presisi database; angka asli tetap disimpan.`);return decimal.toDecimalPlaces(10).toFixed();}
+  if(decimal.abs().gte('100000000000000')){issue('ERROR','PRECISION',`${field}: maksimum 14 digit bulat.`,field);return null;}
+  if(decimal.decimalPlaces()>10){issue('WARNING','PRECISION',`${field}: dibulatkan ke 10 digit desimal sesuai presisi database; angka asli tetap disimpan.`,field);return decimal.toDecimalPlaces(10).toFixed();}
   return decimal.toFixed();
  };
  const rawCode=get('code');
  const code=normalizedCode(rawCode,codeSystem);
- const regionCode=refs.sourceRegions.get(`${codeSystem}:${code}`);
- const region=regionCode?refs.byRegionCode.get(regionCode):undefined;
- const dimension=regionCode?refs.geoDimensions.get(regionCode):undefined;
+ const resolved=lookupImportRegion(rawCode,codeSystem,refs);
+ const region=resolved?.region;
+ const dimension=resolved?.dimension;
  if(!region||!dimension)issue('ERROR','REGION',`Kode ${codeSystem} ${rawCode||'(kosong)'} belum punya padanan pada dimensi wilayah. Periksa sistem kode dan sumber resmi.`);
  const sourceName=get('name');
  if(region&&dimension&&sourceName){
-  if(![dimension.nameBps,dimension.nameDagri,region.name].some(name=>canonicalName(name)===canonicalName(sourceName)))issue('ERROR','REGION_NAME','Nama sumber berbeda dari nama resmi untuk kode wilayah yang dipilih. Periksa kode dan nama pada berkas sumber.');
+  if(!matchesRegionName(sourceName,region,dimension))issue('ERROR','REGION_NAME','Kode dan nama wilayah di file menunjuk ke daerah yang berbeda. Periksa keduanya sebelum menerima.','code');
  }
  if(region&&expectedLevel&&(region.level==='PROV'?'PROV':'KABKOTA')!==expectedLevel)issue('ERROR','LEVEL','Tingkat wilayah berbeda dari tabel fakta pada berkas atau sheet.');
  if(region&&dataset==='eppd'&&region.level!=='PROV'&&!refs.geoDimensions.has(region.provinceCode??''))issue('ERROR','REGION_PARENT','Provinsi induk belum tersedia pada dimensi provinsi.');
@@ -113,7 +132,7 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
  let period:string|null=null;
  if(dataset==='poverty'){period=['Maret','September'].find(p=>p.toLowerCase()===get('period').toLowerCase())??null;if(!period)issue('ERROR','PERIOD','Periode kemiskinan harus Maret atau September.');}
  const normalized:Normalized={dataset,code,regionCode:region?.code??null,name:sourceName||region?.name||'',year,yearId:yearRef?.id??null,value,endValue,pillarId,indicator,unit,period,category,population,povertyLine};
- for(const [field,max] of [['name',100],['indicator',50],['unit',50],['category',dataset==='rpjmd'?20:50],['period',20]] as const)if(text(normalized[field]).length>max)issue('ERROR','LENGTH',`${field}: maksimum ${max} karakter.`);
+ for(const [field,max] of [['name',100],['indicator',50],['unit',50],['category',dataset==='rpjmd'?20:50],['period',20]] as const)if(text(normalized[field]).length>max)issue('ERROR','LENGTH',`${field}: maksimum ${max} karakter.`,field);
  const key=identity(normalized);
  const existingRows=refs.observationsByKey.get(key)??[];
  const same=(left:unknown,right:unknown)=>{

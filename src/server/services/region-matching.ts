@@ -2,12 +2,12 @@ import 'server-only';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {Prisma,type ImportBatch} from '@/generated/prisma/client';
-import {type Finding,type KfdMatchPreview,type KfdMatchSuggestion,type Mapping,type Normalized,type TransferRow} from '@/lib/data-transfer';
+import {datasets,type Finding,type RegionMatchPreview,type RegionMatchSuggestion,type Mapping,type Normalized,type TransferDataset,type TransferRow} from '@/lib/data-transfer';
 import {canApproveImport,effectivePermissions,permitted,type Permissions} from '@/lib/permissions';
 import {HttpError} from '../access';
 import {db} from '../db';
 import {batchAccess,checkSource,type Actor} from './imports';
-import {identity,matchKfdRegion,normalize,references} from './import-rules';
+import {identity,matchImportRegion,normalize,references} from './import-rules';
 import {auditJson} from './masters';
 
 const regionFindings=new Set(['REGION','REGION_NAME','LEVEL']);
@@ -16,19 +16,27 @@ const openStatuses=['REVIEW','READY'];
 function requireMatchApproval(actor:Actor){
  const permissions=effectivePermissions(actor.roleId,actor.role.permissions as Permissions);
  if(!canApproveImport(actor.roleId,permissions)||!permitted(permissions,'validation','manage')){
-  throw new HttpError(403,'Pemadanan KFD membutuhkan izin tinjauan dan persetujuan Administrator atau Super Admin.');
+  throw new HttpError(403,'Pemadanan wilayah membutuhkan izin tinjauan dan persetujuan Administrator atau Super Admin.');
  }
 }
 
 async function buildMatchPlan(tx:Prisma.TransactionClient,batch:ImportBatch){
  const mapping=batch.mapping as Mapping;
  const source=checkSource(batch);
- if(batch.dataset!=='kfd'||source.issue||batch.filename.toLowerCase().endsWith('.sql')||!mapping.code||!mapping.name){
-  throw new HttpError(422,'Pemadanan tersedia untuk batch KFD yang mempunyai kolom kode dan nama wilayah.');
+ if(!Object.hasOwn(datasets,batch.dataset)||source.issue||batch.filename.toLowerCase().endsWith('.sql')||!mapping.code||!mapping.name){
+  throw new HttpError(422,'Pemadanan tersedia untuk batch spreadsheet dengan dataset yang sesuai serta kolom kode dan nama wilayah.');
  }
+ const dataset=batch.dataset as TransferDataset;
  const codeSystem=batch.codeSystem==='BPS'?'BPS':'KEMENDAGRI';
  const rows=await tx.importRow.findMany({where:{batchId:batch.id},orderBy:{rowNumber:'asc'},select:{id:true,rowNumber:true,version:true,original:true,corrected:true,normalized:true,findings:true,status:true,decision:true}});
- const refs=await references(tx,'kfd');
+ const refs=await references(tx,dataset);
+ const master={provinces:0,municipalities:0,unlinked:0};
+ for(const [code,dimension] of refs.geoDimensions){
+  if(code.length===2)master.provinces++;
+  else master.municipalities++;
+  const region=refs.byRegionCode.get(code);
+  if(!region||(code.length===2?region.level!=='PROV':!['KAB','KOTA'].includes(region.level))||refs.sourceRegions.get(`BPS:${dimension.codeBps}`)!==code)master.unlinked++;
+ }
  const reserved=new Map<string,number>();
  const candidates=[];
  let pendingErrors=0;
@@ -44,15 +52,15 @@ async function buildMatchPlan(tx:Prisma.TransactionClient,batch:ImportBatch){
   if(row.status==='ERROR'&&row.decision==='PENDING')pendingErrors++;
   if(row.status!=='ERROR'||!badRegion||(row.decision!=='PENDING'&&row.decision!=='REJECT'))continue;
 
-  const match=matchKfdRegion((row.corrected??row.original) as TransferRow,mapping,refs,codeSystem);
+  const match=matchImportRegion((row.corrected??row.original) as TransferRow,mapping,refs,codeSystem);
   if(!match)continue;
-  const verified=normalize(match.corrected,mapping,'kfd',refs,codeSystem,source.level);
-  if(verified.findings.some(finding=>finding.severity==='ERROR'))continue;
+  const verified=normalize(match.corrected,mapping,dataset,refs,codeSystem,source.level);
+  if(!verified.normalized.regionCode||verified.findings.some(finding=>finding.severity==='ERROR'))continue;
 
-  const suggestion:KfdMatchSuggestion={
+  const suggestion:RegionMatchSuggestion={
    rowId:row.id,rowNumber:row.rowNumber,year:verified.normalized.year,value:verified.normalized.value,
    sourceCode:match.sourceCode,sourceName:match.sourceName,matchedSystem:match.system,
-   targetCode:match.targetCode,targetName:match.targetName,
+   targetCode:match.targetCode,kemendagriCode:verified.normalized.regionCode,targetName:match.targetName,
    previousDecision:row.decision,decision:verified.identical?'IGNORE':'ACCEPT',findings:verified.findings,
   };
   candidates.push({suggestion,version:row.version,key:verified.key,normalized:verified.normalized,corrected:match.corrected});
@@ -61,15 +69,15 @@ async function buildMatchPlan(tx:Prisma.TransactionClient,batch:ImportBatch){
 
  // If several rows point to the same region and year, leave all of them for manual review.
  const plans=candidates.filter(candidate=>reserved.get(candidate.key)===1);
- const preview:KfdMatchPreview={
+ const preview:RegionMatchPreview={
   version:batch.version,
   fingerprint:createHash('sha256').update(JSON.stringify(plans)).digest('hex'),
-  codeSystem,manualCount:pendingErrors-plans.filter(plan=>plan.suggestion.previousDecision==='PENDING').length,suggestions:plans.map(plan=>plan.suggestion),
+  codeSystem,master,manualCount:pendingErrors-plans.filter(plan=>plan.suggestion.previousDecision==='PENDING').length,suggestions:plans.map(plan=>plan.suggestion),
  };
  return {plans,preview};
 }
 
-export async function previewKfdMatches(id:string,actor:Actor){
+export async function previewRegionMatches(id:string,actor:Actor){
  requireMatchApproval(actor);
  const batch=await batchAccess(id,actor,'manage');
  if(!openStatuses.includes(batch.status))throw new HttpError(409,'Batch sudah ditutup.');
@@ -80,7 +88,7 @@ const approvalSchema=z.object({
  version:z.number().int().positive(),fingerprint:z.string().regex(/^[a-f0-9]{64}$/),rowIds:z.array(z.string().min(1).max(191)).min(1).max(10000),
 }).strict();
 
-export async function applyKfdMatches(id:string,input:unknown,actor:Actor){
+export async function applyRegionMatches(id:string,input:unknown,actor:Actor){
  requireMatchApproval(actor);
  const payload=approvalSchema.parse(input);
  const selected=new Set(payload.rowIds);
@@ -107,7 +115,7 @@ export async function applyKfdMatches(id:string,input:unknown,actor:Actor){
   }
   const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}});
   await tx.importBatch.update({where:{id},data:{status:pending?'REVIEW':'READY'}});
-  await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:'KFD_MATCH_APPROVED',module:'validation',entity:id,
+  await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:'REGION_MATCH_APPROVED',module:'validation',entity:id,
    after:auditJson({count:changes.length,codeSystem:preview.codeSystem,rows:changes.map(({suggestion})=>suggestion)}),
   }});
   return {count:changes.length,pending};

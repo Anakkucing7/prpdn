@@ -6,6 +6,7 @@ import {HttpError} from '../access';
 import {auditJson} from './masters';
 import {datasets,identifyImportSource,defaultImportCodeSystem,reviewDecisionFilters,reviewFindingFilters,type BulkReviewResult,type TransferDataset,type Mapping,type TransferRow,type Finding} from '@/lib/data-transfer';
 import {identity,normalize,references,validateMapping} from './import-rules';
+import {explainImportRows} from './import-feedback';
 import type {ParsedFile} from './import-files';
 import {permitted,type Permissions} from '@/lib/permissions';
 import {randomUUID} from 'node:crypto';
@@ -72,8 +73,21 @@ export async function batchAccess(id:string,actor:Actor,action:'view'|'manage'='
 }
 async function summary(id:string){
  const rows=await db().importRow.findMany({where:{batchId:id},select:{status:true,decision:true,findings:true}});
- const counts={total:0,valid:0,warning:0,error:0,accepted:0,rejected:0,pending:0,ignored:0,updates:0,inserts:0};
- for(const row of rows){counts.total++;if(row.status==='VALID')counts.valid++;if(row.status==='WARNING')counts.warning++;if(row.status==='ERROR')counts.error++;if(row.decision==='ACCEPT'){counts.accepted++;if((row.findings as Finding[]).some(f=>f.code==='DB_CONFLICT'))counts.updates++;else counts.inserts++;}else if(row.decision==='REJECT')counts.rejected++;else if(row.decision==='IGNORE')counts.ignored++;else counts.pending++;}
+ const counts={total:0,valid:0,warning:0,error:0,regionErrors:0,accepted:0,rejected:0,pending:0,ignored:0,updates:0,inserts:0};
+ for(const row of rows){
+  const findings=row.findings as Finding[];
+  counts.total++;
+  if(row.status==='VALID')counts.valid++;
+  if(row.status==='WARNING')counts.warning++;
+  if(row.status==='ERROR'){
+   counts.error++;
+   if((row.decision==='PENDING'||row.decision==='REJECT')&&findings.some(f=>f.severity==='ERROR'&&['REGION','REGION_NAME','LEVEL'].includes(f.code)))counts.regionErrors++;
+  }
+  if(row.decision==='ACCEPT'){counts.accepted++;if(findings.some(f=>f.code==='DB_CONFLICT'))counts.updates++;else counts.inserts++;}
+  else if(row.decision==='REJECT')counts.rejected++;
+  else if(row.decision==='IGNORE')counts.ignored++;
+  else counts.pending++;
+ }
  return counts;
 }
 async function replacementLinks(ids:string[],actor:Actor){
@@ -122,7 +136,7 @@ export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  const size=25;
  const page=Math.min(requestedPage,Math.max(1,Math.ceil(total/size)));
  const rows=await db().importRow.findMany({where,orderBy:{rowNumber:'asc'},take:size,skip:(page-1)*size});
- return {...batch,sourceIssue,replacementBatchId:links.get(id)??null,canManageDataset:hasDatasetPermission(actor,batch.dataset,'manage'),rows,total,reviewableTotal,blockedTotal,counts,page,size};
+ return {...batch,sourceIssue,replacementBatchId:links.get(id)??null,canManageDataset:hasDatasetPermission(actor,batch.dataset,'manage'),rows:await explainImportRows(batch,rows),total,reviewableTotal,blockedTotal,counts,page,size};
 }
 async function acceptedRowsByIdentity(tx:Prisma.TransactionClient,batchId:string,excludingId?:string){
  const rows=await tx.importRow.findMany({where:{batchId,decision:'ACCEPT',...(excludingId?{id:{not:excludingId}}:{})},select:{id:true,rowNumber:true,normalized:true},orderBy:{rowNumber:'asc'}});

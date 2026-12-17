@@ -66,7 +66,7 @@ export function suggestedMapping(columns:string[],dataset:TransferDataset,level?
   return found?[[field,found]]:[];
  }));
 }
-export type Finding={severity:'ERROR'|'WARNING';code:string;message:string};
+export type Finding={severity:'ERROR'|'WARNING';code:string;message:string;field?:TransferField;hasRegionMatch?:boolean};
 export type Normalized={dataset:TransferDataset;code:string;regionCode:string|null;name:string;year:number;yearId:number|null;value:string|null;endValue:string|null;pillarId:number|null;indicator:string|null;unit:string|null;period:string|null;category:string|null;population:string|null;povertyLine:string|null};
 export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
 export const reviewDecisionFilters=['all','PENDING','ACCEPT','REJECT','IGNORE'] as const;
@@ -78,7 +78,7 @@ export type BulkReviewResult={
  skipped:number;
  skippedExamples:{rowNumber:number;reason:string}[];
 };
-export type KfdMatchSuggestion={
+export type RegionMatchSuggestion={
  rowId:string;
  rowNumber:number;
  year:number;
@@ -87,13 +87,14 @@ export type KfdMatchSuggestion={
  sourceName:string;
  matchedSystem:'BPS'|'KEMENDAGRI';
  targetCode:string;
+ kemendagriCode:string;
  targetName:string;
  previousDecision:'PENDING'|'REJECT';
  decision:'ACCEPT'|'IGNORE';
  findings:Finding[];
 };
-export type KfdMatchPreview={version:number;fingerprint:string;codeSystem:'BPS'|'KEMENDAGRI';manualCount:number;suggestions:KfdMatchSuggestion[]};
-export type BatchSummary={id:string;filename:string;dataset:TransferDataset;sheet:string;changeMode:string;codeSystem:string;status:string;version:number;createdAt:string;approvedAt:string|null;approvedBy:string|null;creator:{name:string};replacementBatchId?:string|null;counts:{total:number;valid:number;warning:number;error:number;accepted:number;rejected:number;pending:number;ignored:number;updates:number;inserts:number}};
+export type RegionMatchPreview={version:number;fingerprint:string;codeSystem:'BPS'|'KEMENDAGRI';manualCount:number;master:{provinces:number;municipalities:number;unlinked:number};suggestions:RegionMatchSuggestion[]};
+export type BatchSummary={id:string;filename:string;dataset:TransferDataset;sheet:string;changeMode:string;codeSystem:string;status:string;version:number;createdAt:string;approvedAt:string|null;approvedBy:string|null;creator:{name:string};replacementBatchId?:string|null;counts:{total:number;valid:number;warning:number;error:number;regionErrors?:number;accepted:number;rejected:number;pending:number;ignored:number;updates:number;inserts:number}};
 export type BatchDetail=BatchSummary&{columns:string[];mapping:Mapping;sourceIssue:string|null;canManageDataset?:boolean;rows:StagedRow[];total:number;blockedTotal:number;reviewableTotal:number;page:number;size:number};
 export const sqlColumns=['id','dataset','sourceSheet','sourceRow','sourceFile','sourceCode','regionCode','sourceName','year','period','pillarId','indicator','unit','value','endValue','category','raw','issues','metadata'] as const;
 export const sqlPrefix=`INSERT INTO \`Observation\` (${sqlColumns.map(c=>`\`${c}\``).join(',')}) VALUES (`;

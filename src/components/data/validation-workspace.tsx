@@ -7,10 +7,32 @@ import {Input} from '@/components/ui/input';
 import {Sheet,SheetContent,SheetHeader,SheetTitle,SheetDescription} from '@/components/ui/sheet';
 import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel} from '@/components/ui/alert-dialog';
 import {api,RequestError} from '@/lib/api-client';
-import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferRow,type Finding} from '@/lib/data-transfer';
+import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferField,type TransferRow,type Mapping} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
-import {KfdMatchPreview} from './kfd-match-preview';
-function RowFindings({findings}:{findings:Finding[]}){return findings.length?<ul className="workflow-findings">{findings.map((finding,index)=><li key={index} data-severity={finding.severity}><strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong><span>{finding.message}</span></li>)}</ul>:<p className="workflow-row-valid">Tidak ada temuan.</p>;}
+import {RegionMatchPreview} from './region-match-preview';
+
+const rowEditId=(id:string,field?:TransferField)=>`edit-import-${id}${field?`-${field}`:''}`;
+function focusTarget(id:string){
+ const target=document.getElementById(id);
+ target?.focus({preventScroll:true});
+ target?.scrollIntoView({block:'nearest'});
+}
+
+function RowFindings({row,mapping,onEdit,showMatch=false,showMaster=false}:{row:StagedRow;mapping:Mapping;onEdit?:(field?:TransferField)=>void;showMatch?:boolean;showMaster?:boolean}){
+ return row.findings.length?<ul className="workflow-findings">{row.findings.map((finding,index)=>{
+  const field=finding.field&&mapping[finding.field]?finding.field:undefined;
+  const target=rowEditId(row.id,field);
+  const label=field==='code'&&mapping.name?'Periksa kode dan nama wilayah':field?`Periksa ${transferFields[field].toLocaleLowerCase('id-ID')}`:'Periksa baris';
+  return <li key={index} data-severity={finding.severity}>
+   <strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong>
+   <span>{finding.message}</span>
+   {onEdit&&<a className="workflow-finding-link" href={`#${target}`} onClick={event=>{event.preventDefault();onEdit(field);}}>{label}</a>}
+   {showMatch&&finding.hasRegionMatch&&<a className="workflow-finding-link" href="#region-match-open" onClick={event=>{event.preventDefault();focusTarget('region-match-open');}}>Ke pratinjau padanan</a>}
+   {showMaster&&finding.code==='YEAR'&&<Link className="workflow-finding-link" href="/admin/years/">Buka Master Tahun</Link>}
+   {showMaster&&finding.code==='INDICATOR'&&<Link className="workflow-finding-link" href="/admin/indicators/">Buka Master Indikator</Link>}
+  </li>;
+ })}</ul>:<p className="workflow-row-valid">Tidak ada temuan.</p>;
+}
 const dates=(value:string|null)=>value?new Date(value).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—';
 const needsBatchReload=(error:unknown)=>error instanceof RequestError&&[0,409,502,503,504].includes(error.status);
 const decisions:Record<string,string>={PENDING:'Belum ditinjau',ACCEPT:'Diterima',REJECT:'Ditolak',IGNORE:'Identik · dilewati'};
@@ -63,14 +85,16 @@ export function BatchHistory({workspace}:{workspace:'import'|'validation'}){
   </>}
  </section>;
 }
-function RowEditor({row,batch,onClose,onSaved,canReview}:{row:StagedRow;batch:BatchDetail;onClose:()=>void;onSaved:()=>void;canReview:boolean}){
+function RowEditor({row,batch,initialField,onClose,onSaved,canReview,showMaster}:{row:StagedRow;batch:BatchDetail;initialField?:TransferField;onClose:()=>void;onSaved:()=>void;canReview:boolean;showMaster:boolean}){
  const [draft,setDraft]=useState<TransferRow>(row.corrected??row.original),[note,setNote]=useState(row.reviewNote||''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [reloadRequired,setReloadRequired]=useState(false);
  const editable=canReview&&row.decision!=='IGNORE'&&!reloadRequired;
  const pending=useRef(false);
  async function save(decision:string){if(!editable||pending.current)return;pending.current=true;setBusy(true);setError('');try{await api(`/api/admin/imports/${batch.id}/review/`,'PATCH',{batchVersion:batch.version,rowId:row.id,version:row.version,decision,reviewNote:note,...(JSON.stringify(draft)!==JSON.stringify(row.corrected??row.original)?{corrected:draft}:{})});onSaved();onClose();}catch(e){setError(e instanceof Error?e.message:'Penyimpanan gagal.');setReloadRequired(needsBatchReload(e));}finally{pending.current=false;setBusy(false);}}
- return <Sheet open onOpenChange={open=>{if(!open&&!busy)onClose();}}><SheetContent className="detail-sheet workflow-detail management-detail" onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings findings={row.findings}/>
-  <form className="workflow-edit" aria-busy={busy} onSubmit={e=>{e.preventDefault();void save('ACCEPT');}}>{Object.entries(batch.mapping).filter(([,column])=>column).map(([field,column])=><label className="transfer-field" key={field}><span>{transferFields[field as keyof typeof transferFields]}</span><Input value={String(draft[column!]??'')} disabled={!editable||busy} onChange={e=>setDraft({...draft,[column!]:e.target.value})}/><small>Asli: {String(row.original[column!]??'Kosong')}</small></label>)}
+ return <Sheet open onOpenChange={open=>{if(!open&&!busy)onClose();}}><SheetContent className="detail-sheet workflow-detail management-detail"
+  onOpenAutoFocus={event=>{if(editable&&initialField){event.preventDefault();focusTarget(rowEditId(row.id,initialField));}}}
+  onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings row={row} mapping={batch.mapping} onEdit={editable?field=>focusTarget(rowEditId(row.id,field)):undefined} showMaster={showMaster}/>
+  <form id={rowEditId(row.id)} tabIndex={-1} className="workflow-edit" aria-busy={busy} onSubmit={e=>{e.preventDefault();void save('ACCEPT');}}>{Object.entries(batch.mapping).filter(([,column])=>column).map(([field,column])=><label className="transfer-field" key={field}><span>{transferFields[field as TransferField]}</span><Input id={rowEditId(row.id,field as TransferField)} value={String(draft[column!]??'')} disabled={!editable||busy} onChange={e=>setDraft({...draft,[column!]:e.target.value})}/><small>Asli: {String(row.original[column!]??'Kosong')}</small></label>)}
    <label className="transfer-field"><span>Catatan tinjauan</span><textarea value={note} maxLength={2000} disabled={!editable||busy} onChange={e=>setNote(e.target.value)} rows={3}/><small>Wajib untuk koreksi, penolakan, atau nilai dengan peringatan.</small></label>
    {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy} type="submit">{busy?'Menyimpan…':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
    {reloadRequired&&<Button type="button" onClick={()=>{onClose();onSaved();}}>Muat ulang batch</Button>}
@@ -96,7 +120,7 @@ function BatchReview({id,review,approve,workspace='validation'}:ValidationWorksp
  const [finding,setFinding]=useState<ReviewFindingFilter>('all');
  const [error,setError]=useState('');
  const [refresh,setRefresh]=useState(0);
- const [selected,setSelected]=useState<StagedRow|null>(null);
+ const [selected,setSelected]=useState<{row:StagedRow;field?:TransferField}|null>(null);
  const [selection,setSelection]=useState<ReviewSelection>(emptySelection);
  const [action,setAction]=useState<WorkspaceAction|null>(null);
  const [actionConflict,setActionConflict]=useState(false);
@@ -123,6 +147,7 @@ function BatchReview({id,review,approve,workspace='validation'}:ValidationWorksp
  const canReview=isOpen&&review&&batch.canManageDataset!==false&&!batch.sourceIssue;
  const canApprove=isOpen&&approve&&batch.canManageDataset!==false;
  const canCommit=canApprove&&batch.status==='READY'&&!batch.sourceIssue&&batch.counts.pending===0&&(batch.counts.accepted>0||batch.counts.ignored>0);
+ const canMatch=canReview&&canApprove&&(batch.counts.regionErrors??batch.counts.error)>0&&!!batch.mapping.code&&!!batch.mapping.name&&!batch.filename.toLowerCase().endsWith('.sql');
  const bulkAction=action==='ACCEPT_ROWS'||action==='REJECT_ROWS';
  const accepting=action==='ACCEPT_ROWS';
  const submittingDisabled=busy||loading;
@@ -218,7 +243,7 @@ function BatchReview({id,review,approve,workspace='validation'}:ValidationWorksp
     {batch.status==='COMPLETED'&&<p>Penyimpanan selesai: {batch.counts.accepted} perubahan diterapkan; {batch.counts.ignored} baris identik dilewati. Data yang ditolak tidak ditulis.</p>}
    </section>
    <dl className="workflow-summary">{[['Total baris',batch.counts.total],['Tanpa temuan',batch.counts.valid],['Ada peringatan',batch.counts.warning],['Ada kesalahan',batch.counts.error]].map(([label,count])=><div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
-   {canReview&&canApprove&&batch.dataset==='kfd'&&batch.counts.error>0&&batch.mapping.name&&<KfdMatchPreview key={batch.version} id={batch.id} disabled={submittingDisabled} onApplied={count=>{
+   {canMatch&&<RegionMatchPreview key={batch.version} id={batch.id} disabled={submittingDisabled} onApplied={count=>{
     setFeedback(`${numberFormat.format(count)} padanan disetujui.`);
     setSkippedReview(null);
     setSelection(emptySelection);
@@ -286,8 +311,8 @@ function BatchReview({id,review,approve,workspace='validation'}:ValidationWorksp
          <td className="workflow-region">{row.normalized?.name||row.normalized?.code||'Belum dikenali'}<span className="table-secondary">{row.normalized?.code} · {row.normalized?.year||'Tahun kosong'}</span></td>
          <td className="number-cell workflow-value">{row.normalized?.value??'Kosong'}</td>
          <td className="workflow-status"><StatusBadge tone={rowDecisionTones[row.decision as keyof typeof rowDecisionTones]??'neutral'}>{decisions[row.decision]??row.decision}</StatusBadge></td>
-         <td className="workflow-issue"><RowFindings findings={row.findings}/></td>
-         <td><Button variant="link" disabled={submittingDisabled} onClick={()=>setSelected(row)} aria-label={`Periksa baris ${row.rowNumber}`}>Periksa</Button></td>
+         <td className="workflow-issue"><RowFindings row={row} mapping={batch.mapping} onEdit={submittingDisabled?undefined:field=>setSelected({row,field})} showMatch={canMatch&&!submittingDisabled} showMaster={canApprove}/></td>
+         <td><Button variant="link" disabled={submittingDisabled} onClick={()=>setSelected({row})} aria-label={`Periksa baris ${row.rowNumber}`}>Periksa</Button></td>
         </tr>;
        })}</tbody>
       </table>
@@ -306,7 +331,7 @@ function BatchReview({id,review,approve,workspace='validation'}:ValidationWorksp
      <Button variant="outline" disabled={submittingDisabled} onClick={()=>openAction('REJECT_BATCH')}>Tolak batch</Button>
     </div>
    </section>}
-   {selected&&<RowEditor key={`${selected.id}:${selected.version}`} row={selected} batch={batch} canReview={canReview} onClose={()=>setSelected(null)} onSaved={()=>setRefresh(v=>v+1)}/>}
+   {selected&&<RowEditor key={`${selected.row.id}:${selected.row.version}`} row={selected.row} initialField={selected.field} batch={batch} canReview={canReview} showMaster={canApprove} onClose={()=>setSelected(null)} onSaved={()=>setRefresh(v=>v+1)}/>}
    <AlertDialog open={!!action} onOpenChange={open=>{if(!open&&!busy){setAction(null);setError('');}}}>
     <AlertDialogContent className="management-confirm" data-destructive={action==='REJECT_ROWS'||action==='REJECT_BATCH'} aria-busy={busy}
      onCloseAutoFocus={event=>{
