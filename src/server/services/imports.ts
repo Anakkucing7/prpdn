@@ -11,9 +11,12 @@ import {permitted,type Permissions} from '@/lib/permissions';
 import {randomUUID} from 'node:crypto';
 
 export type Actor=User&{role:{permissions:Prisma.JsonValue}};
-export function datasetPermission(actor:Actor,dataset:string,action:'view'|'manage'){
+function hasDatasetPermission(actor:Actor,dataset:string,action:'view'|'manage'){
  const key=dataset==='idsd-pillar'?'idsd':dataset;
- if(!Object.hasOwn(datasets,dataset)||(actor.roleId!=='super-admin'&&!permitted(actor.role.permissions as Permissions,key as 'idsd',action)))throw new HttpError(403,'Izin dataset tidak mencukupi.');
+ return Object.hasOwn(datasets,dataset)&&(actor.roleId==='super-admin'||permitted(actor.role.permissions as Permissions,key as 'idsd',action));
+}
+export function datasetPermission(actor:Actor,dataset:string,action:'view'|'manage'){
+ if(!hasDatasetPermission(actor,dataset,action))throw new HttpError(403,'Izin dataset tidak mencukupi.');
 }
 const datasetSchema=z.enum(Object.keys(datasets) as [TransferDataset,...TransferDataset[]]);
 const mappingSchema=z.record(z.string(),z.string().max(191));
@@ -73,11 +76,32 @@ async function summary(id:string){
  for(const row of rows){counts.total++;if(row.status==='VALID')counts.valid++;if(row.status==='WARNING')counts.warning++;if(row.status==='ERROR')counts.error++;if(row.decision==='ACCEPT'){counts.accepted++;if((row.findings as Finding[]).some(f=>f.code==='DB_CONFLICT'))counts.updates++;else counts.inserts++;}else if(row.decision==='REJECT')counts.rejected++;else if(row.decision==='IGNORE')counts.ignored++;else counts.pending++;}
  return counts;
 }
+async function replacementLinks(ids:string[],actor:Actor){
+ if(!ids.length)return new Map<string,string>();
+ const logs=await db().auditLog.findMany({
+  where:{action:'IMPORT_RECOVERED_FOR_REVIEW',entity:{in:ids.map(id=>`import-recovery:${id}`)}},
+  select:{entity:true,after:true},orderBy:{createdAt:'desc'},
+ });
+ const links=new Map<string,string>();
+ for(const log of logs){
+  const oldId=log.entity.slice('import-recovery:'.length);
+  const nextId=log.after&&typeof log.after==='object'&&!Array.isArray(log.after)?log.after.batchId:undefined;
+  if(typeof nextId==='string'&&nextId!==oldId&&!links.has(oldId))links.set(oldId,nextId);
+ }
+ if(!links.size)return links;
+ const targets=await db().importBatch.findMany({where:{id:{in:[...new Set(links.values())]}},select:{id:true,dataset:true,filename:true}});
+ const visible=new Set(targets.filter(t=>hasDatasetPermission(actor,t.dataset,'view')&&(actor.roleId==='super-admin'||!t.filename.toLowerCase().endsWith('.sql'))).map(t=>t.id));
+ return new Map([...links].filter(([,target])=>visible.has(target)));
+}
 export async function batchHistory(actor:Actor,page=1){
- const allowed=actor.roleId==='super-admin'?Object.keys(datasets):Object.keys(datasets).filter(d=>permitted(actor.role.permissions as Permissions,(d==='idsd-pillar'?'idsd':d) as 'idsd','view'));
+ const allowed=Object.keys(datasets).filter(dataset=>hasDatasetPermission(actor,dataset,'view'));
  const where={dataset:{in:allowed},...(actor.roleId!=='super-admin'?{NOT:{filename:{endsWith:'.sql'}}}:{})};
- const [batches,total]=await Promise.all([db().importBatch.findMany({where,orderBy:{createdAt:'desc'},take:15,skip:(page-1)*15,include:{creator:{select:{name:true}}}}),db().importBatch.count({where})]);
- return {rows:await Promise.all(batches.map(async b=>({...b,counts:await summary(b.id)}))),total,page,size:15};
+ const size=15;
+ const total=await db().importBatch.count({where});
+ const currentPage=Math.max(1,Math.min(Math.trunc(page),Math.ceil(total/size)));
+ const batches=await db().importBatch.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],take:size,skip:(currentPage-1)*size,include:{creator:{select:{name:true}}}});
+ const [links,counts]=await Promise.all([replacementLinks(batches.filter(batch=>!!checkSource(batch).issue).map(batch=>batch.id),actor),Promise.all(batches.map(batch=>summary(batch.id)))]);
+ return {rows:batches.map((batch,index)=>({...batch,counts:counts[index],replacementBatchId:links.get(batch.id)??null})),total,page:currentPage,size};
 }
 export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  await batchAccess(id,actor);
@@ -87,29 +111,47 @@ export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  const batch=await db().importBatch.findUniqueOrThrow({where:{id},include:{creator:{select:{name:true}}}});
  const where:Prisma.ImportRowWhereInput={batchId:id,...(decision!=='all'?{decision}:{}),...(finding==='ERROR'?{status:'ERROR'}:{})};
  const reviewableWhere={AND:[where,{decision:{not:'IGNORE'}}]};
- const [total,reviewableTotal,blockedTotal,counts]=await Promise.all([
+ const sourceIssue=checkSource(batch).issue;
+ const [total,reviewableTotal,blockedTotal,counts,links]=await Promise.all([
   db().importRow.count({where}),
   db().importRow.count({where:reviewableWhere}),
   db().importRow.count({where:{AND:[reviewableWhere,{status:'ERROR'}]}}),
   summary(id),
+  replacementLinks(sourceIssue?[id]:[],actor),
  ]);
  const size=25;
  const page=Math.min(requestedPage,Math.max(1,Math.ceil(total/size)));
  const rows=await db().importRow.findMany({where,orderBy:{rowNumber:'asc'},take:size,skip:(page-1)*size});
- return {...batch,sourceIssue:checkSource(batch).issue,rows,total,reviewableTotal,blockedTotal,counts,page,size};
+ return {...batch,sourceIssue,replacementBatchId:links.get(id)??null,canManageDataset:hasDatasetPermission(actor,batch.dataset,'manage'),rows,total,reviewableTotal,blockedTotal,counts,page,size};
 }
- const reviewSchema=z.object({batchVersion:z.number().int().positive(),rowId:z.string().max(191),version:z.number().int().positive(),decision:z.enum(['ACCEPT','REJECT','PENDING']),reviewNote:z.string().trim().max(2000),corrected:z.record(z.string().max(191),z.union([z.string().max(10000),z.number().finite(),z.null()])).optional()}).strict();
+async function acceptedRowsByIdentity(tx:Prisma.TransactionClient,batchId:string,excludingId?:string){
+ const rows=await tx.importRow.findMany({where:{batchId,decision:'ACCEPT',...(excludingId?{id:{not:excludingId}}:{})},select:{id:true,rowNumber:true,normalized:true},orderBy:{rowNumber:'asc'}});
+ const byIdentity=new Map<string,Pick<(typeof rows)[number],'id'|'rowNumber'>>();
+ for(const row of rows){
+  const value=row.normalized;
+  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.dataset!=='string'||typeof value.year!=='number')continue;
+  const key=identity(value as Parameters<typeof identity>[0]);
+  if(!byIdentity.has(key))byIdentity.set(key,row);
+ }
+ return byIdentity;
+}
+const duplicateMessage=(rowNumber:number)=>`Baris ${rowNumber} sudah diterima dengan identitas yang sama. Koreksi identitas atau tolak salah satu baris.`;
+const reviewSchema=z.object({batchVersion:z.number().int().positive(),rowId:z.string().max(191),version:z.number().int().positive(),decision:z.enum(['ACCEPT','REJECT','PENDING']),reviewNote:z.string().trim().max(2000),corrected:z.record(z.string().max(191),z.union([z.string().max(10000),z.number().finite(),z.null()])).optional()}).strict();
 export async function reviewRow(id:string,input:unknown,actor:Actor){
- const payload=reviewSchema.parse(input);await batchAccess(id,actor);
+ const payload=reviewSchema.parse(input);await batchAccess(id,actor,'manage');
  return db().$transaction(async tx=>{
   const batch=await tx.importBatch.update({where:{id,version:payload.batchVersion,status:{in:['REVIEW','READY']}},data:{version:{increment:1}}});
   const row=await tx.importRow.findUnique({where:{id:payload.rowId}});if(!row||row.batchId!==id)throw new HttpError(404,'Baris tidak ditemukan.');
   if(row.decision==='IGNORE')throw new HttpError(409,'Baris identik diabaikan otomatis dan tidak perlu ditinjau.');
   const corrected=payload.corrected??row.corrected??row.original;
   const source=checkSource(batch);
-  if(payload.decision==='ACCEPT'&&source.issue)throw new HttpError(422,source.issue);
-  const {normalized,findings}=normalize(corrected as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,await references(tx,batch.dataset),batch.codeSystem as 'BPS'|'KEMENDAGRI',source.level);
+  if(source.issue)throw new HttpError(422,source.issue);
+  const {normalized,findings,key}=normalize(corrected as TransferRow,batch.mapping as Mapping,batch.dataset as TransferDataset,await references(tx,batch.dataset),batch.codeSystem as 'BPS'|'KEMENDAGRI',source.level);
   if(payload.decision==='ACCEPT'&&findings.some(f=>f.severity==='ERROR'))throw new HttpError(422,'Koreksi kesalahan sebelum menerima baris.');
+  if(payload.decision==='ACCEPT'){
+   const duplicate=(await acceptedRowsByIdentity(tx,id,row.id)).get(key);
+   if(duplicate)throw new HttpError(422,duplicateMessage(duplicate.rowNumber));
+  }
   if((payload.decision==='REJECT'||payload.corrected||findings.length)&&!payload.reviewNote)throw new HttpError(422,'Catatan tinjauan wajib untuk penolakan, koreksi, atau peringatan.');
   await tx.importRow.update({where:{id:row.id,version:payload.version},data:{corrected:auditJson(corrected),normalized:auditJson(normalized),findings:auditJson(findings),status:status(findings),decision:payload.decision,reviewNote:payload.reviewNote,reviewedBy:actor.id,reviewedAt:new Date(),version:{increment:1}}});
   const pending=await tx.importRow.count({where:{batchId:id,decision:'PENDING'}});
@@ -140,14 +182,14 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
  const payload=bulkReviewSchema.parse(input);
  const ids='rowIds' in payload?payload.rowIds:payload.excludedRowIds;
  if(new Set(ids).size!==ids.length)throw new HttpError(422,'Daftar pilihan berisi ID berulang.');
- await batchAccess(id,actor);
+ await batchAccess(id,actor,'manage');
  return db().$transaction(async tx=>{
   const batch=await tx.importBatch.update({
    where:{id,version:payload.batchVersion,status:{in:['REVIEW','READY']}},
    data:{version:{increment:1}},
   });
   const source=checkSource(batch);
-  if(payload.decision==='ACCEPT'&&source.issue)throw new HttpError(422,source.issue);
+  if(source.issue)throw new HttpError(422,source.issue);
   const where:Prisma.ImportRowWhereInput={batchId:id,decision:{not:'IGNORE'}};
   if('rowIds' in payload){
    where.id={in:payload.rowIds};
@@ -166,6 +208,7 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
   const skippedExamples:BulkReviewResult['skippedExamples']=[];
   let applied=0;
   if(payload.decision==='ACCEPT'){
+   const accepted=await acceptedRowsByIdentity(tx,id);
    let refs:Awaited<ReturnType<typeof references>>|undefined;
    const mapping=batch.mapping as Mapping;
    const dataset=batch.dataset as TransferDataset;
@@ -184,11 +227,14 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
      if(!reason&&row.status==='ERROR')reason='Ada kesalahan sumber yang perlu dikoreksi.';
      if(!reason){
       refs??=await references(tx,batch.dataset);
-      const {findings}=normalize((row.corrected??row.original) as TransferRow,mapping,dataset,refs,codeSystem,source.level);
+      const {findings,key}=normalize((row.corrected??row.original) as TransferRow,mapping,dataset,refs,codeSystem,source.level);
       reason=findings.find(finding=>finding.severity==='ERROR')?.message;
       if(!reason&&hasImportConflict(findings)!==hasImportConflict(sourceFindings)){
        reason='Data tersimpan berubah sejak baris ini diperiksa. Tinjau kembali sebelum menerima.';
       }
+      const duplicate=accepted.get(key);
+      if(!reason&&duplicate&&duplicate.id!==row.id)reason=duplicateMessage(duplicate.rowNumber);
+      if(!reason)accepted.set(key,row);
      }
      if(reason){
       if(skippedExamples.length<5)skippedExamples.push({rowNumber:row.rowNumber,reason});

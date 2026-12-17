@@ -21,11 +21,12 @@ try{
   parentPort.postMessage({sheets:['PRPDN'],sheet:'PRPDN',columns:sqlColumns,rows:preview?rows.slice(0,20):rows,total:rows.length});
  }else{
   const names=XLSX.readFile(path,{bookSheets:true}).SheetNames;
-  if(!sheet){parentPort.postMessage({sheets:names});}
+  const selectedSheet=sheet||(preview&&names.length===1?names[0]:undefined);
+  if(!selectedSheet){parentPort.postMessage({sheets:names});}
   else{
-   if(!names.includes(sheet))throw Error('Sheet tidak ditemukan.');
-   const book=XLSX.readFile(path,{sheets:sheet,dense:true,raw:true,cellFormula:false,cellHTML:false,cellStyles:false,cellText:false,sheetRows:preview?22:maxRows+2});
-   const ws=book.Sheets[sheet];
+   if(!names.includes(selectedSheet))throw Error('Sheet tidak ditemukan.');
+   const book=XLSX.readFile(path,{sheets:selectedSheet,dense:true,raw:true,cellFormula:false,cellHTML:false,cellStyles:false,cellText:false,sheetRows:preview?22:maxRows+2});
+   const ws=book.Sheets[selectedSheet];
    const range=XLSX.utils.decode_range(ws['!fullref']||ws['!ref']||'A1');
    if(range.e.c>199)throw Error('Maksimal 200 kolom per sheet.');
    if(range.e.r>maxRows)throw Error('Jumlah baris melebihi IMPORT_MAX_ROWS.');
@@ -35,7 +36,7 @@ try{
    const rows=table.flatMap((cells,i)=>cells.every(c=>c===null||c==='')?[]:[{rowNumber:i+2,data:Object.fromEntries(columns.map((c,j)=>[c,cells[j]??null]))}]);
    if(rows.some(r=>Object.values(r.data).some(c=>String(c??'').length>10000)))throw Error('Isi sel melebihi 10.000 karakter.');
    if(!rows.length)throw Error('Sheet tidak memiliki baris data.');
-   parentPort.postMessage({sheets:names,sheet,columns,rows:preview?rows.slice(0,20):rows,total:range.e.r});
+   parentPort.postMessage({sheets:names,sheet:selectedSheet,columns,rows:preview?rows.slice(0,20):rows,total:range.e.r});
   }
  }
 }catch(error){parentPort.postMessage({error:error.message});}

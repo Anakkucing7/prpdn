@@ -6,16 +6,23 @@ import {SelectField,StatusBadge} from '@/components/ui-patterns';
 import {Input} from '@/components/ui/input';
 import {Sheet,SheetContent,SheetHeader,SheetTitle,SheetDescription} from '@/components/ui/sheet';
 import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel} from '@/components/ui/alert-dialog';
-import {api} from '@/lib/api-client';
+import {api,RequestError} from '@/lib/api-client';
 import {datasets,transferFields,reviewDecisionFilters,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferRow,type Finding} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
 function RowFindings({findings}:{findings:Finding[]}){return findings.length?<ul className="workflow-findings">{findings.map((finding,index)=><li key={index} data-severity={finding.severity}><strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong><span>{finding.message}</span></li>)}</ul>:<p className="workflow-row-valid">Tidak ada temuan.</p>;}
 const dates=(value:string|null)=>value?new Date(value).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—';
+const needsBatchReload=(error:unknown)=>error instanceof RequestError&&[0,409,502,503,504].includes(error.status);
 const decisions:Record<string,string>={PENDING:'Belum ditinjau',ACCEPT:'Diterima',REJECT:'Ditolak',IGNORE:'Identik · dilewati'};
 const statuses:Record<string,string>={REVIEW:'Dalam tinjauan',READY:'Siap disetujui',COMPLETED:'Selesai',REJECTED:'Batch ditolak'};
+function batchStatus(batch:BatchSummary){
+ if(batch.status==='COMPLETED'&&batch.counts.rejected)return 'Selesai · sebagian ditolak';
+ if(batch.replacementBatchId&&['REVIEW','READY'].includes(batch.status))return 'Ada batch pengganti';
+ return statuses[batch.status]||batch.status;
+}
+type BatchHistoryResponse={rows:BatchSummary[];total:number;page:number;size:number};
 export function BatchHistory({workspace}:{workspace:'import'|'validation'}){
- const [data,setData]=useState<{rows:BatchSummary[];total:number;size:number}|null>(null),[page,setPage]=useState(1),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true);
- useEffect(()=>{let live=true;api<{rows:BatchSummary[];total:number;size:number}>(`/api/admin/imports/?workspace=${workspace}&page=${page}`).then(r=>{if(live){setData(r);setError('');}}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[workspace,page,refresh]);
+ const [data,setData]=useState<BatchHistoryResponse|null>(null),[page,setPage]=useState(1),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true);
+ useEffect(()=>{let live=true;api<BatchHistoryResponse>(`/api/admin/imports/?workspace=${workspace}&page=${page}`).then(r=>{if(live){setData(r);setError('');}}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[workspace,page,refresh]);
  return <section className="data-panel workflow-history">
   <div className="data-panel-heading">
    <div><h2>Riwayat import</h2><p>Batch tersimpan di database · waktu WIB</p></div>
@@ -39,28 +46,33 @@ export function BatchHistory({workspace}:{workspace:'import'|'validation'}){
       <td role="cell" className="workflow-status">
        <span className="workflow-history-label" aria-hidden="true">Status</span>
        <StatusBadge tone={batch.status==='COMPLETED'?(batch.counts.rejected?'warning':'success'):batch.status==='REJECTED'?'error':'neutral'}>
-        {batch.status==='COMPLETED'&&batch.counts.rejected?'Selesai · sebagian ditolak':statuses[batch.status]||batch.status}
+        {batchStatus(batch)}
        </StatusBadge>
-       <span className="table-secondary">{batch.counts.pending} belum ditinjau</span>
+       {!batch.replacementBatchId&&batch.status==='REVIEW'&&<span className="table-secondary">{batch.counts.pending} belum ditinjau</span>}
       </td>
       <td role="cell"><span className="workflow-history-label" aria-hidden="true">Persetujuan</span>{dates(batch.approvedAt)}<span className="table-secondary">{batch.approvedBy||'Belum disetujui'}</span></td>
-      <td role="cell" className="workflow-history-detail"><Button variant="link" asChild><Link href={`/admin/${workspace}/?batch=${batch.id}`}>Buka batch</Link></Button></td>
+      <td role="cell" className="workflow-history-detail">
+       {batch.replacementBatchId&&<Button variant="link" asChild><Link href={`/admin/${workspace}/?batch=${batch.replacementBatchId}`}>Buka pengganti</Link></Button>}
+       <Button variant="link" asChild><Link href={`/admin/${workspace}/?batch=${batch.id}`}>{batch.replacementBatchId?'Lihat batch lama':'Buka batch'}</Link></Button>
+      </td>
      </tr>)}</tbody>
     </table>
    </div>:<div className="data-empty"><h3>Belum ada batch import</h3><p>Unggah berkas pada Import Data untuk memulai tinjauan.</p></div>}
-   <Pagination page={page} total={data.total} size={data.size} onPage={value=>{setLoading(true);setPage(value);}}/>
+   <Pagination page={data.page} total={data.total} size={data.size} onPage={value=>{if(!loading&&value!==page){setLoading(true);setPage(value);}}}/>
   </>}
  </section>;
 }
 function RowEditor({row,batch,onClose,onSaved,canReview}:{row:StagedRow;batch:BatchDetail;onClose:()=>void;onSaved:()=>void;canReview:boolean}){
  const [draft,setDraft]=useState<TransferRow>(row.corrected??row.original),[note,setNote]=useState(row.reviewNote||''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const editable=canReview&&row.decision!=='IGNORE'&&['REVIEW','READY'].includes(batch.status);
+ const [reloadRequired,setReloadRequired]=useState(false);
+ const editable=canReview&&row.decision!=='IGNORE'&&!reloadRequired;
  const pending=useRef(false);
- async function save(decision:string){if(pending.current)return;pending.current=true;setBusy(true);setError('');try{await api(`/api/admin/imports/${batch.id}/review/`,'PATCH',{batchVersion:batch.version,rowId:row.id,version:row.version,decision,reviewNote:note,...(JSON.stringify(draft)!==JSON.stringify(row.corrected??row.original)?{corrected:draft}:{})});onSaved();onClose();}catch(e){setError(e instanceof Error?e.message:'Penyimpanan gagal.');}finally{pending.current=false;setBusy(false);}}
+ async function save(decision:string){if(!editable||pending.current)return;pending.current=true;setBusy(true);setError('');try{await api(`/api/admin/imports/${batch.id}/review/`,'PATCH',{batchVersion:batch.version,rowId:row.id,version:row.version,decision,reviewNote:note,...(JSON.stringify(draft)!==JSON.stringify(row.corrected??row.original)?{corrected:draft}:{})});onSaved();onClose();}catch(e){setError(e instanceof Error?e.message:'Penyimpanan gagal.');setReloadRequired(needsBatchReload(e));}finally{pending.current=false;setBusy(false);}}
  return <Sheet open onOpenChange={open=>{if(!open&&!busy)onClose();}}><SheetContent className="detail-sheet workflow-detail management-detail" onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings findings={row.findings}/>
   <form className="workflow-edit" aria-busy={busy} onSubmit={e=>{e.preventDefault();void save('ACCEPT');}}>{Object.entries(batch.mapping).filter(([,column])=>column).map(([field,column])=><label className="transfer-field" key={field}><span>{transferFields[field as keyof typeof transferFields]}</span><Input value={String(draft[column!]??'')} disabled={!editable||busy} onChange={e=>setDraft({...draft,[column!]:e.target.value})}/><small>Asli: {String(row.original[column!]??'Kosong')}</small></label>)}
    <label className="transfer-field"><span>Catatan tinjauan</span><textarea value={note} maxLength={2000} disabled={!editable||busy} onChange={e=>setNote(e.target.value)} rows={3}/><small>Wajib untuk koreksi, penolakan, atau nilai dengan peringatan.</small></label>
-   {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy||!!batch.sourceIssue} type="submit">{busy?'Menyimpan…':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
+   {error&&<p className="workflow-error" role="alert">{error}</p>}{editable&&<div className="workflow-actions"><Button disabled={busy} type="submit">{busy?'Menyimpan…':'Terima / koreksi & terima'}</Button><Button disabled={busy} type="button" variant="outline" onClick={()=>void save('REJECT')}>Tolak baris</Button><Button disabled={busy} type="button" variant="ghost" onClick={()=>void save('PENDING')}>Kembalikan untuk tinjauan</Button></div>}
+   {reloadRequired&&<Button type="button" onClick={()=>{onClose();onSaved();}}>Muat ulang batch</Button>}
   </form><details><summary>Nilai sumber dan hasil normalisasi</summary><pre className="transfer-json">{JSON.stringify({original:row.original,corrected:row.corrected,normalized:row.normalized,reviewedBy:row.reviewedBy,reviewedAt:row.reviewedAt},null,2)}</pre></details><Button variant="outline" disabled={busy} onClick={onClose}>Tutup detail</Button></div></SheetContent></Sheet>;
 }
 type ReviewSelection={scope:string;all:boolean;rows:Map<string,boolean>};
@@ -70,7 +82,13 @@ const emptySelection:ReviewSelection={scope:'',all:false,rows:new Map()};
 const numberFormat=new Intl.NumberFormat('id-ID');
 const hasRowError=(row:StagedRow)=>row.status==='ERROR'||row.findings.some(finding=>finding.severity==='ERROR');
 
-export function ValidationWorkspace({id,review,approve,workspace='validation'}:{id:string;review:boolean;approve:boolean;workspace?:'import'|'validation'}){
+type ValidationWorkspaceProps={id:string;review:boolean;approve:boolean;workspace?:'import'|'validation'};
+
+export function ValidationWorkspace(props:ValidationWorkspaceProps){
+ return <BatchReview key={props.id} {...props}/>;
+}
+
+function BatchReview({id,review,approve,workspace='validation'}:ValidationWorkspaceProps){
  const [loaded,setLoaded]=useState<{batch:BatchDetail;request:string}|null>(null);
  const [page,setPage]=useState(1);
  const [decision,setDecision]=useState<ReviewDecisionFilter>('all');
@@ -80,6 +98,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
  const [selected,setSelected]=useState<StagedRow|null>(null);
  const [selection,setSelection]=useState<ReviewSelection>(emptySelection);
  const [action,setAction]=useState<WorkspaceAction|null>(null);
+ const [actionConflict,setActionConflict]=useState(false);
  const [note,setNote]=useState('');
  const [busy,setBusy]=useState(false);
  const [feedback,setFeedback]=useState('');
@@ -99,8 +118,10 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
  const blockedCount=activeSelection.all?Math.max(0,(batch?.blockedTotal??0)-manuallyBlocked):manuallyBlocked;
  const acceptableCount=batch?.sourceIssue?0:Math.max(0,selectedCount-blockedCount);
  const isAllSelected=reviewableTotal>0&&selectedCount===reviewableTotal;
- const canReview=!!batch&&review&&['REVIEW','READY'].includes(batch.status);
- const canApprove=!!batch&&approve&&['REVIEW','READY'].includes(batch.status);
+ const isOpen=!!batch&&['REVIEW','READY'].includes(batch.status);
+ const canReview=isOpen&&review&&batch.canManageDataset!==false&&!batch.sourceIssue;
+ const canApprove=isOpen&&approve&&batch.canManageDataset!==false;
+ const canCommit=canApprove&&batch.status==='READY'&&!batch.sourceIssue&&batch.counts.pending===0&&(batch.counts.accepted>0||batch.counts.ignored>0);
  const bulkAction=action==='ACCEPT_ROWS'||action==='REJECT_ROWS';
  const accepting=action==='ACCEPT_ROWS';
  const submittingDisabled=busy||loading;
@@ -126,8 +147,17 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
   setSelection(emptySelection);
  }
 
+ function showPendingRows(){
+  setDecision('PENDING');
+  changeFinding('all');
+  const tableHeading=document.getElementById('validation-table-title');
+  tableHeading?.scrollIntoView({block:'center'});
+  tableHeading?.focus({preventScroll:true});
+ }
+
  function openAction(nextAction:WorkspaceAction){
   setAction(nextAction);
+  setActionConflict(false);
   setNote('');
   setError('');
   setFeedback('');
@@ -135,7 +165,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
  }
 
  async function applyAction(){
-  if(!batch||!action||loading||pending.current||(bulkAction&&!selectedCount))return;
+  if(!batch||!action||loading||actionConflict||pending.current||(bulkAction&&!selectedCount))return;
   pending.current=true;
   setBusy(true);
   setError('');
@@ -158,6 +188,7 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
    setRefresh(value=>value+1);
   }catch(cause){
    setError(cause instanceof Error?cause.message:'Tindakan gagal. Coba lagi.');
+   setActionConflict(needsBatchReload(cause));
   }finally{
    pending.current=false;
    setBusy(false);
@@ -168,12 +199,21 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
   <Button variant="link" asChild><Link href={`/admin/${workspace}/`}>Kembali ke riwayat</Link></Button>
   {error&&!action&&<div className="workflow-error" role="alert">{error}<Button variant="link" onClick={()=>{setError('');setRefresh(v=>v+1);}}>Muat ulang</Button></div>}
   {!batch?<p role="status" className="workflow-context">{error?'Batch belum tersedia.':'Memuat batch…'}</p>:<>
-   {batch.sourceIssue&&<div className="workflow-error" role="alert"><strong>Periksa dataset batch</strong><p>{batch.sourceIssue}</p><Button variant="link" asChild><Link href="/admin/import/">Unggah berkas yang sesuai</Link></Button></div>}
+   {batch.sourceIssue&&<section className="workflow-confirm" aria-labelledby="batch-source-title">
+    <div>
+     <h2 id="batch-source-title">{batch.replacementBatchId?'Lanjutkan di batch pengganti':'Dataset batch perlu dikoreksi'}</h2>
+     <p>{batch.replacementBatchId?'Batch lama terkunci karena berkas dimasukkan ke dataset yang keliru. Persetujuan dilakukan dari batch pengganti.':batch.sourceIssue}</p>
+    </div>
+    <div className="workflow-actions">
+     <Button asChild><Link href={batch.replacementBatchId?`/admin/${workspace}/?batch=${batch.replacementBatchId}`:'/admin/import/'}>{batch.replacementBatchId?'Buka batch pengganti':'Unggah berkas yang sesuai'}</Link></Button>
+     {canApprove&&<Button variant="outline" disabled={submittingDisabled} onClick={()=>openAction('REJECT_BATCH')}>Tolak batch lama</Button>}
+    </div>
+   </section>}
    <section className="data-panel workflow-result">
-    <div className="workflow-badges"><StatusBadge tone={batch.status==='COMPLETED'?(batch.counts.rejected?'warning':'success'):batch.status==='REJECTED'?'error':'neutral'}>{batch.status==='COMPLETED'&&batch.counts.rejected?'Selesai · sebagian ditolak':statuses[batch.status]||batch.status}</StatusBadge><span className="muted-note">Versi {batch.version}</span></div>
+    <div className="workflow-badges"><StatusBadge tone={batch.status==='COMPLETED'?(batch.counts.rejected?'warning':'success'):batch.status==='REJECTED'?'error':'neutral'}>{batchStatus(batch)}</StatusBadge><span className="muted-note">Versi {batch.version}</span></div>
     <h2>{batch.filename}</h2>
     <p>{datasets[batch.dataset]} · kode {batch.codeSystem==='BPS'?'BPS':'Kemendagri'} · {batch.changeMode==='ACCEPT_ALL'?'terima seluruh perubahan':'tinjau perubahan'} · {batch.sheet} · {batch.creator.name} · {dates(batch.createdAt)} WIB</p>
-    <p>{batch.counts.accepted} diterima ({batch.counts.updates} diperbarui · {batch.counts.inserts} baru) · {batch.counts.ignored} identik dilewati · {batch.counts.rejected} ditolak · {batch.counts.pending} belum ditinjau</p>
+    <p>{batch.counts.accepted} diterima · {batch.counts.ignored} identik dilewati · {batch.counts.rejected} ditolak{isOpen&&!batch.sourceIssue&&` · ${batch.counts.pending} belum ditinjau`}</p>
     {batch.status==='COMPLETED'&&<p>Penyimpanan selesai: {batch.counts.accepted} perubahan diterapkan; {batch.counts.ignored} baris identik dilewati. Data yang ditolak tidak ditulis.</p>}
    </section>
    <dl className="workflow-summary">{[['Total baris',batch.counts.total],['Tanpa temuan',batch.counts.valid],['Ada peringatan',batch.counts.warning],['Ada kesalahan',batch.counts.error]].map(([label,count])=><div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
@@ -247,10 +287,14 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
     {!loading&&!batch.rows.length&&<div className="data-empty"><h3>Tidak ada baris yang cocok</h3><p>Ubah filter untuk menampilkan baris lain pada batch.</p></div>}
     <Pagination page={batch.page} total={batch.total} size={batch.size} onPage={value=>{if(!submittingDisabled)setPage(value);}}/>
    </section>
-   {canApprove&&<section className="workflow-confirm">
-    <div><h2>Persetujuan batch</h2><p>Selesaikan tinjauan semua baris untuk menyetujui batch dan menyimpan data.</p></div>
+   {canApprove&&!batch.sourceIssue&&<section className="workflow-confirm" aria-labelledby="batch-approval-title">
+    <div>
+     <h2 id="batch-approval-title">Persetujuan batch</h2>
+     <p id="batch-approval-note">{batch.counts.pending>0?`${numberFormat.format(batch.counts.pending)} baris masih menunggu keputusan. Koreksi atau tolak baris yang bermasalah sebelum menyetujui batch.`:canCommit?'Siap disetujui. Baris yang ditolak dan baris identik dilewati.':'Seluruh baris ditolak. Tolak batch atau tinjau kembali baris yang akan diterima.'}</p>
+    </div>
     <div className="workflow-actions">
-     <Button disabled={submittingDisabled||batch.status!=='READY'||!!batch.sourceIssue} onClick={()=>openAction('COMMIT')}>Setujui &amp; simpan data</Button>
+     {batch.counts.pending>0&&canReview&&<Button variant="outline" disabled={submittingDisabled} onClick={showPendingRows}>Lihat yang belum ditinjau</Button>}
+     <Button aria-describedby="batch-approval-note" disabled={submittingDisabled||!canCommit} onClick={()=>openAction('COMMIT')}>Setujui &amp; simpan data</Button>
      <Button variant="outline" disabled={submittingDisabled} onClick={()=>openAction('REJECT_BATCH')}>Tolak batch</Button>
     </div>
    </section>}
@@ -270,9 +314,10 @@ export function ValidationWorkspace({id,review,approve,workspace='validation'}:{
      {busy&&<p role="status">Sedang memproses keputusan. Hasil akan tampil setelah selesai.</p>}
      <AlertDialogFooter>
       <AlertDialogCancel disabled={busy}>Batal</AlertDialogCancel>
-      <Button type="button" variant={action==='REJECT_ROWS'||action==='REJECT_BATCH'?'destructive':'default'} disabled={submittingDisabled||(accepting&&!acceptableCount)||(action==='REJECT_BATCH'&&!note.trim())} onClick={()=>void applyAction()}>
+      {actionConflict&&<Button type="button" onClick={()=>{setAction(null);setError('');setSelection(emptySelection);setRefresh(value=>value+1);}}>Muat ulang batch</Button>}
+      {!actionConflict&&<Button type="button" variant={action==='REJECT_ROWS'||action==='REJECT_BATCH'?'destructive':'default'} disabled={submittingDisabled||(accepting&&!acceptableCount)||(action==='REJECT_BATCH'&&!note.trim())} onClick={()=>void applyAction()}>
        {busy?'Memproses…':action==='COMMIT'?'Setujui & simpan':action==='REJECT_BATCH'?'Tolak batch':accepting?'Terima pilihan':'Tolak pilihan'}
-      </Button>
+      </Button>}
      </AlertDialogFooter>
     </AlertDialogContent>
    </AlertDialog>

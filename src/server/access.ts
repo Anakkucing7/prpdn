@@ -5,7 +5,8 @@ import { db } from './db';
 import { effectivePermissions, permitted, type Permission, type PermissionModule, type Permissions } from '@/lib/permissions';
 export class HttpError extends Error { constructor(public status:number,message:string){super(message);} }
 export async function sessionUser(requestHeaders?:Headers){
-  const session=await auth().api.getSession({headers:requestHeaders??await headers()});
+  const incomingHeaders=requestHeaders??await headers();
+  const session=await auth().api.getSession({headers:incomingHeaders});
   if(!session)throw new HttpError(401,'Silakan masuk untuk melanjutkan.');
   const user=await db().user.findUnique({where:{id:session.user.id},include:{role:true}});
   if(!user?.active||user.approvalStatus!=='APPROVED')throw new HttpError(401,'Akun belum aktif atau belum disetujui.');

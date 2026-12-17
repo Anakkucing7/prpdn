@@ -5,21 +5,13 @@ import {FileSpreadsheet,LoaderCircle} from 'lucide-react';
 import {PageHeader} from '@/components/page-header';
 import {Button} from '@/components/ui/button';
 import {SelectField,StatusBadge} from '@/components/ui-patterns';
+import {readApiResponse} from '@/lib/api-client';
 import {datasets,datasetFields,requiredFields,transferFields,suggestedMapping,defaultSheets,identifyImportSource,defaultImportCodeSystem,type ImportRegionLevel,type TransferDataset,type Mapping,type TransferRow} from '@/lib/data-transfer';
 import {BatchHistory} from './validation-workspace';
 type Preview={sheets:string[];sheet?:string;columns?:string[];rows?:{rowNumber:number;data:TransferRow}[];total?:number;sql:boolean};
 
 function formatPreviewValue(value: unknown) {
   if (value === null || value === '') return 'Kosong';
-
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    if (Number.isInteger(value)) return String(value);
-
-    return value.toLocaleString('id-ID', {
-      useGrouping: false,
-      maximumFractionDigits: 2,
-    });
-  }
 
   return String(value);
 }
@@ -30,6 +22,11 @@ export default function ImportPage({limits,sql}:{limits:{bytes:number;rows:numbe
  const source=file&&preview?.rows&&!preview.sql?identifyImportSource(file.name,preview.sheet??'',preview.columns??[]):null;
  const sourceError=source?.headerMismatch?'Nama berkas atau sheet tidak sesuai dengan kolom atau tingkat wilayah sumber.':source?.dataset&&source.dataset!==dataset?`Pilih dataset ${datasets[source.dataset]} untuk berkas ini.`:null;
  const unsupportedLevel=source?.level==='KABKOTA'&&(dataset==='idsd-pillar'||dataset==='rpjmd');
+ const mappedColumns=Object.values(mapping).filter(Boolean);
+ const required=requiredFields(dataset);
+ const missingFields=required.filter(field=>!mapping[field]);
+ const duplicateColumns=mappedColumns.length!==new Set(mappedColumns).size;
+ const mappingIssue=preview?.sql?null:missingFields.length?`Petakan kolom wajib: ${missingFields.map(field=>transferFields[field]).join(', ')}.`:duplicateColumns?'Setiap kolom sumber hanya boleh dipakai sekali.':null;
  function selectDataset(next:TransferDataset,columns:string[],level?:ImportRegionLevel){
   const nextMapping=suggestedMapping(columns,next,level);
   setDataset(next);
@@ -38,21 +35,36 @@ export default function ImportPage({limits,sql}:{limits:{bytes:number;rows:numbe
  }
  async function upload(selected:File,selectedSheet?:string,stage=false){
   if(pending.current)return;
-  if(stage&&(sourceError||unsupportedLevel))return;
-  pending.current=true;setOperation(stage?'stage':'preview');
+  if(stage&&(sourceError||unsupportedLevel||mappingIssue||!preview?.rows))return;
+  setOperation(stage?'stage':'preview');
+  if(selected.size>limits.bytes){setError(`Ukuran berkas melebihi batas ${(limits.bytes/1048576).toLocaleString('id-ID')} MB.`);return;}
+  if(!stage&&selectedSheet){
+   setSheet(selectedSheet);
+   setPreview(current=>current?{sheets:current.sheets,sql:current.sql}:null);
+  }
+  pending.current=true;
   setBusy(true);setError('');
   try{
    const query=new URLSearchParams({dataset,...(selectedSheet?{sheet:selectedSheet}:{}),...(stage?{stage:'true',mode:changeMode,codeSystem}:{})});
-   const response=await fetch(`/api/admin/imports/upload/?${query}`,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(selected.name),'X-Column-Mapping':JSON.stringify(mapping)},body:selected});
-   const result=await response.json();if(!response.ok)throw new Error(result.error||'Berkas tidak dapat diproses.');
-   if(stage){setBatch(result.id);setFile(null);setPreview(null);}
+   const headers=new Headers({'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(selected.name)});
+   if(stage&&!preview?.sql){
+    const headerMapping=JSON.stringify(mapping).replace(/[^\x20-\x7e]/g,character=>`\\u${character.charCodeAt(0).toString(16).padStart(4,'0')}`);
+    headers.set('X-Column-Mapping',headerMapping);
+   }
+   const response=await fetch(`/api/admin/imports/upload/?${query}`,{method:'POST',headers,body:selected});
+   if(stage){
+    const result=await readApiResponse<{id:string}>(response);
+    if(!result.id)throw new Error('Server belum mengembalikan nomor batch. Periksa riwayat sebelum mencoba lagi.');
+    setBatch(result.id);setFile(null);setPreview(null);
+   }
    else{
+    const result=await readApiResponse<Preview>(response);
     setPreview(result);
     setSheet(result.sheet||'');
     const recognized=result.sql?null:identifyImportSource(selected.name,result.sheet??'',result.columns??[]);
     selectDataset(recognized?.dataset??dataset,result.columns??[],recognized?.level);
    }
-  }catch(e){setError(e instanceof Error?e.message:'Koneksi terputus. Coba kembali.');}finally{pending.current=false;setBusy(false);}
+  }catch(e){setError(e instanceof TypeError?'Koneksi terputus. Periksa riwayat jika sedang menyimpan batch.':e instanceof Error?e.message:'Import gagal. Coba kembali.');}finally{pending.current=false;setBusy(false);}
  }
  return <div className="data-page workflow-page"><PageHeader title="Import Data" parent="Pengelolaan Data" description="Unggah spreadsheet, petakan kolom, lalu kirim baris untuk pemeriksaan sebelum disimpan sebagai data analitis."/>
   <ol className="workflow-steps" aria-label="Tahapan import">{['Pilih berkas','Preview & pemetaan','Tinjauan tersimpan','Persetujuan & penyimpanan'].map((label,i)=><li key={label} aria-current={(batch?2:preview?.rows?1:0)===i?'step':undefined}><span>{i+1}</span>{label}</li>)}</ol>
@@ -61,12 +73,13 @@ export default function ImportPage({limits,sql}:{limits:{bytes:number;rows:numbe
    <div className="workflow-upload" data-selected={!!file}><FileSpreadsheet aria-hidden="true"/><div><h3>{file?.name||'Pilih berkas spreadsheet'}</h3><p id={helpId}>.xlsx, .xls, .csv{sql?', atau .sql format PRPDN (Super Admin)':''}. Batas server saat ini {(limits.bytes/1048576).toLocaleString('id-ID')} MB dan {limits.rows.toLocaleString('id-ID')} baris per sheet. File sumber tidak diubah.</p><div className="workflow-actions"><label className="workflow-file-button" aria-disabled={busy}>{file?'Ganti berkas':'Pilih berkas'}<input type="file" aria-label="Pilih berkas import" aria-describedby={helpId} accept={sql?'.xlsx,.xls,.csv,.sql':'.xlsx,.xls,.csv'} disabled={busy} onChange={e=>{const selected=e.target.files?.[0];e.target.value='';if(selected){setFile(selected);setPreview(null);setSheet('');setMapping({});void upload(selected);}}}/></label>{file&&<div className="workflow-file-status"><span>{file.size<1024?`${file.size} B`:`${(file.size/1024).toLocaleString('id-ID',{maximumFractionDigits:1})} KB`}</span><StatusBadge tone={error?'error':busy?'neutral':preview?.rows?'success':'neutral'}>{error?'Perlu diperiksa':busy?'Sedang diproses':preview?.rows?'Preview tersedia':'Berkas dipilih'}</StatusBadge></div>}</div></div></div>
    <p className="muted-note">Gunakan kode wilayah dari master. Kode yang tidak dikenal, konflik data, dan nilai kosong akan ditandai untuk tinjauan. SQL hanya menerima format ekspor PRPDN; tidak ada eksekusi SQL bebas.</p>
   </div></section>}
-  {busy&&<div role="status" className="workflow-processing"><LoaderCircle size={20} className="animate-spin" aria-hidden="true"/><div><strong>{operation==='stage'?'Menyimpan batch untuk tinjauan…':'Membaca berkas dan menyiapkan preview…'}</strong><p>Tunggu hingga proses selesai sebelum mengirim kembali.</p></div></div>}{error&&<div className="workflow-error" role="alert"><strong>Import belum dapat diproses</strong><p>{error}</p><small>Periksa pesan di atas sebelum mencoba kembali. Data analitis baru disimpan setelah persetujuan batch.</small></div>}
+  {busy&&<div role="status" className="workflow-processing"><LoaderCircle size={20} className="animate-spin" aria-hidden="true"/><div><strong>{operation==='stage'?'Menyimpan batch untuk tinjauan…':'Membaca berkas dan menyiapkan preview…'}</strong><p>Tunggu hingga proses selesai sebelum mengirim kembali.</p></div></div>}{error&&<div className="workflow-error" role="alert"><strong>Import belum dapat diproses</strong><p>{error}</p>{file&&file.size<=limits.bytes&&operation==='preview'&&<Button variant="link" onClick={()=>void upload(file,sheet||undefined)}>Coba baca ulang</Button>}</div>}
   {preview?.rows&&file&&<section className="data-panel"><div className="data-panel-heading"><div><h2>Preview & pemetaan kolom</h2><p>{preview.sheet} · hingga {preview.total?.toLocaleString('id-ID')} baris sumber · menampilkan {preview.rows.length} baris pertama</p></div></div>
    {!preview.sql&&<div className="workflow-mapping">{datasetFields(dataset).map(field=><SelectField key={field} label={`${transferFields[field]}${requiredFields(dataset).includes(field)?' *':''}`} value={mapping[field]||'none'} disabled={busy} onValueChange={v=>{const column=v==='none'?'':v;setMapping({...mapping,[field]:column});if(field==='code')setCodeSystem(defaultImportCodeSystem(dataset,column));}} options={[{value:'none',label:'Tidak dipetakan'},...(preview.columns??[]).map(value=>({value,label:value}))]}/>)}<p className="muted-note">{requiredFields(dataset).filter(field=>mapping[field]).length} dari {requiredFields(dataset).length} kolom wajib dipetakan. Nilai sel kosong dipertahankan; angka 0 tidak diubah. Desimal memakai titik atau koma tanpa pemisah ribuan.</p></div>}
    {sourceError&&<p className="workflow-error" role="alert">{sourceError}</p>}
    {unsupportedLevel&&<p className="workflow-error" role="alert">Kamus data kurasi menyediakan tabel ini untuk tingkat provinsi. Pilih berkas provinsi.</p>}
-   <div className="workflow-config"><SelectField label="Sistem kode wilayah sumber" value={codeSystem} disabled={busy||preview.sql} onValueChange={v=>setCodeSystem(v as 'BPS'|'KEMENDAGRI')} options={[{value:'BPS',label:'BPS'},{value:'KEMENDAGRI',label:'Kemendagri'}]}/><SelectField label="Tindakan perubahan" value={changeMode} disabled={busy} onValueChange={v=>setChangeMode(v as 'REVIEW'|'ACCEPT_ALL')} options={[{value:'REVIEW',label:'Tinjau perubahan · pilih baris yang diterima'},{value:'ACCEPT_ALL',label:'Terima seluruh perubahan · ganti data yang sama'}]}/></div><p className="muted-note">Pilih sistem kode pada sumber. Ekspor SQL PRPDN memakai kode Kemendagri yang sudah dipadankan. Kode yang tidak dikenal ditandai error. Data identik dilewati otomatis; nilai berbeda ditampilkan sebagai perubahan untuk diperiksa. Penyimpanan akhir meminta konfirmasi dan hanya dapat dilakukan Administrator atau Super Admin.</p><div className="table-scroll" tabIndex={0} role="region" aria-label="Preview isi file"><table className="data-table workflow-preview"><thead><tr><th scope="col">Baris</th>{(preview.columns??[]).map(c=><th scope="col" key={c}>{c}</th>)}</tr></thead><tbody>{preview.rows.map(row=><tr key={row.rowNumber}><td>{row.rowNumber}</td>{(preview.columns??[]).map(c=><td key={c}>{formatPreviewValue(row.data[c])}</td>)}</tr>)}</tbody></table></div><div className="workflow-setup-body"><p className="muted-note">Batch staging menyimpan keputusan dan perubahan; data analitis ditulis dalam transaksi saat batch disetujui.</p><Button disabled={busy||!!sourceError||unsupportedLevel} onClick={()=>void upload(file,sheet,true)}>{busy?'Sedang memproses…':changeMode==='ACCEPT_ALL'?'Terima seluruh perubahan':'Validasi & simpan untuk tinjauan'}</Button></div>
+   {mappingIssue&&<p className="workflow-context" role="status">{mappingIssue}</p>}
+   <div className="workflow-config"><SelectField label="Sistem kode wilayah sumber" value={codeSystem} disabled={busy||preview.sql} onValueChange={v=>setCodeSystem(v as 'BPS'|'KEMENDAGRI')} options={[{value:'BPS',label:'BPS'},{value:'KEMENDAGRI',label:'Kemendagri'}]}/><SelectField label="Tindakan perubahan" value={changeMode} disabled={busy} onValueChange={v=>setChangeMode(v as 'REVIEW'|'ACCEPT_ALL')} options={[{value:'REVIEW',label:'Tinjau perubahan · pilih baris yang diterima'},{value:'ACCEPT_ALL',label:'Terima seluruh perubahan · ganti data yang sama'}]}/></div><p className="muted-note">Pilih sistem kode pada sumber. Ekspor SQL PRPDN memakai kode Kemendagri yang sudah dipadankan. Kode yang tidak dikenal ditandai error. Data identik dilewati otomatis; nilai berbeda ditampilkan sebagai perubahan untuk diperiksa. Penyimpanan akhir meminta konfirmasi dan hanya dapat dilakukan Administrator atau Super Admin.</p><div className="table-scroll" tabIndex={0} role="region" aria-label="Preview isi file"><table className="data-table workflow-preview"><thead><tr><th scope="col">Baris</th>{(preview.columns??[]).map(c=><th scope="col" key={c}>{c}</th>)}</tr></thead><tbody>{preview.rows.map(row=><tr key={row.rowNumber}><td>{row.rowNumber}</td>{(preview.columns??[]).map(c=><td key={c}>{formatPreviewValue(row.data[c])}</td>)}</tr>)}</tbody></table></div><div className="workflow-setup-body"><p className="muted-note">Batch staging menyimpan keputusan dan perubahan; data analitis ditulis dalam transaksi saat batch disetujui.</p><Button disabled={busy||!!sourceError||unsupportedLevel||!!mappingIssue} onClick={()=>void upload(file,sheet,true)}>{busy?'Sedang memproses…':changeMode==='ACCEPT_ALL'?'Terima seluruh perubahan':'Validasi & simpan untuk tinjauan'}</Button></div>
   </section>}
   <BatchHistory key={batch||'history'} workspace="import"/>
  </div>;

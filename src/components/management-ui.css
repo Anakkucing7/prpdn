@@ -41,8 +41,8 @@
 .app-shell .data-page .data-pagination nav { gap: 16px; }
 .app-shell .data-page .data-pagination .ui-button { min-width: 44px; min-height: 44px; }
 .app-shell .data-page .status-badge { border: 1px solid currentColor; border-radius: 4px; font-size: 12px; padding: 4px 8px; line-height: 1.5; }
-.app-shell .data-page :is(.master-feedback:not(:empty),.auth-form-error,.workflow-error) { padding: 14px 18px; border: 1px solid #b4d5c4; border-left-width: 3px; border-radius: 4px; line-height: 1.7; background: #edf7f1; }
-.app-shell .data-page :is(.auth-form-error,.workflow-error) { color: #a11d2d; border-color: #dfaab1; background: #fff0f1; }
+.app-shell .data-page :is(.master-feedback,.auth-form-error,.workflow-error):not(:empty) { padding: 14px 18px; border: 1px solid #b4d5c4; border-left-width: 3px; border-radius: 4px; line-height: 1.7; background: #edf7f1; }
+.app-shell .data-page :is(.auth-form-error,.workflow-error):not(:empty) { color: #a11d2d; border-color: #dfaab1; background: #fff0f1; }
 .app-shell .data-page .data-loading { min-height: 180px; display: grid; place-items: center; color: #52677c; font-size: 14px; background: #f8fafd; }
 .app-shell .data-page .data-empty { min-height: 280px; gap: 14px; color: #52677c; }
 .app-shell .data-page .data-empty > svg { width: 32px; height: 32px; color: #255c89; }
