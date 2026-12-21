@@ -10,6 +10,7 @@ import {api,RequestError} from '@/lib/api-client';
 import {datasets,transferFields,reviewDecisionFilters,regionMatchReasonLabels,type ReviewDecisionFilter,type ReviewFindingFilter,type BulkReviewResult,type BatchSummary,type BatchDetail,type StagedRow,type TransferField,type TransferRow,type Mapping} from '@/lib/data-transfer';
 import {Pagination} from './data-controls';
 import {RegionMatchPreview} from './region-match-preview';
+import type {RegionChoice,RegionCorrection} from '@/lib/data-transfer';
 
 const rowEditId=(id:string,field?:TransferField)=>`edit-import-${id}${field?`-${field}`:''}`;
 function focusTarget(id:string){
@@ -18,11 +19,14 @@ function focusTarget(id:string){
  target?.scrollIntoView({block:'nearest'});
 }
 
-function RowFindings({row,mapping,onEdit,showMatch=false,showMaster=false}:{row:StagedRow;mapping:Mapping;onEdit?:(field?:TransferField)=>void;showMatch?:boolean;showMaster?:boolean}){
- return row.findings.length?<ul className="workflow-findings">{row.findings.map((finding,index)=>{
+function RowFindings({row,mapping,onEdit,showMatch=false,showMaster=false,regionFilled=false}:{row:StagedRow;mapping:Mapping;onEdit?:(field?:TransferField)=>void;showMatch?:boolean;showMaster?:boolean;regionFilled?:boolean}){
+ const findings=regionFilled?row.findings.filter(f=>!['REGION','REGION_NAME','LEVEL'].includes(f.code)):row.findings;
+ if(regionFilled&&!findings.length)return null;
+ return findings.length?<ul className="workflow-findings">{findings.map((finding,index)=>{
   const field=finding.field&&mapping[finding.field]?finding.field:undefined;
   const target=rowEditId(row.id,field);
-  const label=field==='code'&&mapping.name?'Periksa kode dan nama wilayah':field?`Periksa ${transferFields[field].toLocaleLowerCase('id-ID')}`:'Periksa baris';
+  const regionLink=!['REGION','REGION_NAME','LEVEL'].includes(finding.code)?'Periksa kode dan nama wilayah':row.regionCorrection?'Lihat saran perbaikan':row.regionChoices?.length?'Pilih wilayah yang benar':'Periksa kode dan nama wilayah';
+  const label=field==='code'&&mapping.name?regionLink:field?`Periksa ${transferFields[field].toLocaleLowerCase('id-ID')}`:'Periksa baris';
   return <li key={index} data-severity={finding.severity}>
    <strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong>
    <span>{finding.message}</span>
@@ -88,35 +92,56 @@ export function BatchHistory({workspace}:{workspace:'import'|'validation'}){
 function RowEditor({row,batch,initialField,onClose,onSaved,canReview,showMaster}:{row:StagedRow;batch:BatchDetail;initialField?:TransferField;onClose:()=>void;onSaved:()=>void;canReview:boolean;showMaster:boolean}){
  const [draft,setDraft]=useState<TransferRow>(row.corrected??row.original),[note,setNote]=useState(row.reviewNote||''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [reloadRequired,setReloadRequired]=useState(false);
- const [usedSuggestion,setUsedSuggestion]=useState(false);
+ const [applied,setApplied]=useState<{choice:RegionChoice|RegionCorrection;previous:TransferRow;note:string}|null>(null);
  const editable=canReview&&row.decision!=='IGNORE'&&!reloadRequired;
  const {code:codeColumn,name:nameColumn}=batch.mapping;
- const suggestion=row.regionCorrection;
- const showSuggestion=editable&&!!suggestion&&!!codeColumn&&!!nameColumn;
- const suggestionFilled=showSuggestion&&usedSuggestion&&String(draft[codeColumn]??'')===suggestion.code&&String(draft[nameColumn]??'')===suggestion.name;
+ const choices=row.regionCorrection?[row.regionCorrection]:row.regionChoices??[];
+ const showSuggestion=editable&&choices.length>0&&!!codeColumn&&!!nameColumn;
+ const suggestionFilled=showSuggestion&&applied&&String(draft[codeColumn]??'')===applied.choice.code&&String(draft[nameColumn]??'')===applied.choice.name;
+ const system=batch.codeSystem==='BPS'?'BPS':'Kemendagri';
+ const correctionNote='Kode dan nama wilayah disesuaikan dengan master PRPDN.';
  const suggestionButtonId=`${rowEditId(row.id)}-suggestion`;
  const pending=useRef(false);
  function focusEditor(field?:TransferField){
   focusTarget(showSuggestion&&!suggestionFilled&&(field==='code'||field==='name')?suggestionButtonId:rowEditId(row.id,field));
  }
- function fillRegion(){
+ function fillRegion(suggestion:RegionChoice|RegionCorrection){
   if(!showSuggestion||suggestionFilled||busy)return;
+  setApplied({choice:suggestion,previous:draft,note});
   setDraft(current=>({...current,[codeColumn]:suggestion.code,[nameColumn]:suggestion.name}));
-  setNote(current=>current.trim()?current:'Kode dan nama wilayah disesuaikan dengan master PRPDN.');
-  setUsedSuggestion(true);
-  focusTarget(rowEditId(row.id,'code'));
+  if(!note.trim())setNote(correctionNote);
+  setError('');
+  focusTarget(suggestionButtonId);
+ }
+ function undoRegion(){
+  if(!showSuggestion||!applied||busy)return;
+  setDraft(current=>({...current,[codeColumn]:applied.previous[codeColumn],[nameColumn]:applied.previous[nameColumn]}));
+  if(note===correctionNote)setNote(applied.note);
+  setApplied(null);
+  setError('');
+  focusTarget(suggestionButtonId);
  }
  async function save(decision:string){if(!editable||pending.current)return;pending.current=true;setBusy(true);setError('');try{await api(`/api/admin/imports/${batch.id}/review/`,'PATCH',{batchVersion:batch.version,rowId:row.id,version:row.version,decision,reviewNote:note,...(JSON.stringify(draft)!==JSON.stringify(row.corrected??row.original)?{corrected:draft}:{})});onSaved();onClose();}catch(e){setError(e instanceof Error?e.message:'Penyimpanan gagal.');setReloadRequired(needsBatchReload(e));}finally{pending.current=false;setBusy(false);}}
  return <Sheet open onOpenChange={open=>{if(!open&&!busy)onClose();}}><SheetContent className="detail-sheet workflow-detail management-detail"
   onOpenAutoFocus={event=>{if(editable&&initialField){event.preventDefault();focusEditor(initialField);}}}
-  onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings row={row} mapping={batch.mapping} onEdit={editable?focusEditor:undefined} showMaster={showMaster}/>
+  onCloseAutoFocus={e=>{e.preventDefault();document.getElementById('validation-table-title')?.focus();}}><SheetHeader><SheetTitle>Baris {row.rowNumber}</SheetTitle><SheetDescription>{batch.filename} · {batch.sheet} · versi {row.version}</SheetDescription></SheetHeader><div className="detail-body"><StatusBadge>{decisions[row.decision]}</StatusBadge>{row.decision==='IGNORE'&&<p role="status">Nilai baris ini identik dengan data tersimpan, jadi dilewati otomatis dan tidak mengubah database.</p>}<RowFindings row={row} mapping={batch.mapping} onEdit={editable?focusEditor:undefined} showMaster={showMaster} regionFilled={!!suggestionFilled}/>
   <form id={rowEditId(row.id)} tabIndex={-1} className="workflow-edit" aria-busy={busy} onSubmit={e=>{e.preventDefault();void save('ACCEPT');}}>
-   {showSuggestion&&<section className="workflow-edit-suggestion" aria-labelledby={`${suggestionButtonId}-title`}>
-    <h3 id={`${suggestionButtonId}-title`}>Saran dari master wilayah</h3>
-    <p><strong>{suggestion.code} · {suggestion.name}</strong></p>
-    <p>{regionMatchReasonLabels[suggestion.reason]}</p>
-    <Button id={suggestionButtonId} type="button" size="sm" disabled={busy||suggestionFilled} onClick={fillRegion}>Perbaiki kode dan nama</Button>
-    {suggestionFilled&&<p role="status">Kode dan nama sudah diisi. Klik Koreksi &amp; terima untuk menyimpan.</p>}
+   {showSuggestion&&<section id={suggestionButtonId} tabIndex={-1} className="workflow-edit-suggestion" aria-labelledby={`${suggestionButtonId}-title`}>
+    <h3 id={`${suggestionButtonId}-title`}>{suggestionFilled?'Koreksi siap diperiksa':row.regionCorrection?'Saran dari master wilayah':'Wilayah mana yang benar?'}</h3>
+    {suggestionFilled&&applied?<div className="workflow-region-option">
+     <strong>{system} {applied.choice.code} · {applied.choice.name}</strong>
+     <p role="status">Kode dan nama sudah diisi. Klik “Koreksi &amp; terima” untuk memeriksa ulang dan menyimpan keputusan.</p>
+     <Button variant="outline" size="sm" disabled={busy} type="button" onClick={undoRegion}>Urungkan perbaikan</Button>
+    </div>:<>
+     <p>{row.regionCorrection?regionMatchReasonLabels[row.regionCorrection.reason]:
+       'Cek wilayah pemilik nilai di sumber asli. Pilih pasangan yang sesuai atau edit sendiri di bawah.'}</p>
+     {choices.map(choice=><div className="workflow-region-option" key={choice.code}>
+       <strong>{system} {choice.code} · {choice.name}</strong>
+       <Button type="button" size="sm" variant={row.regionCorrection?'default':'outline'} disabled={busy} onClick={()=>fillRegion(choice)}>
+        {choice.reason==='KEEP_NAME'?'Ikuti nama, perbaiki kode':choice.reason==='KEEP_CODE'?'Ikuti kode, perbaiki nama':'Perbaiki kode dan nama'}
+       </Button>
+     </div>)}
+    </>}
    </section>}
    {Object.entries(batch.mapping).filter(([,column])=>column).map(([field,column])=><label className="transfer-field" key={field}><span>{transferFields[field as TransferField]}</span><Input id={rowEditId(row.id,field as TransferField)} value={String(draft[column!]??'')} disabled={!editable||busy} onChange={e=>setDraft({...draft,[column!]:e.target.value})}/><small>Asli: {String(row.original[column!]??'Kosong')}</small></label>)}
    <label className="transfer-field"><span>Catatan tinjauan</span><textarea value={note} maxLength={2000} disabled={!editable||busy} onChange={e=>setNote(e.target.value)} rows={3}/><small>Wajib untuk koreksi, penolakan, atau nilai dengan peringatan.</small></label>

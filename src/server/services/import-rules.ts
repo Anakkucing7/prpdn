@@ -1,16 +1,16 @@
 import 'server-only';
 import {createHash} from 'node:crypto';
 import {Prisma} from '@/generated/prisma/client';
-import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type Finding,type ImportRegionLevel,type RegionMatchReason,requiredFields,datasetFields} from '@/lib/data-transfer';
+import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type Finding,type ImportRegionLevel,type RegionChoice,type RegionMatchReason,requiredFields,datasetFields} from '@/lib/data-transfer';
 import {HttpError} from '../access';
 import {db} from '../db';
 type Client=Prisma.TransactionClient;
 export async function geographyReferences(client:Client=db()){
  const [regions,regionCodes,provinceDimensions,municipalityDimensions]=await Promise.all([
-  client.region.findMany({select:{code:true,name:true,level:true,provinceCode:true,metadata:true}}),
+  client.region.findMany({select:{code:true,name:true,level:true,provinceCode:true,metadata:true,active:true}}),
   client.regionCode.findMany({where:{verified:true},select:{system:true,code:true,regionCode:true}}),
-  client.dimProvince.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true}}),
-  client.dimMunicipality.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true}}),
+  client.dimProvince.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true,active:true}}),
+  client.dimMunicipality.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true,active:true}}),
  ]);
  const sourceRegions=new Map(regionCodes.map(row=>[`${row.system}:${row.code}`,row.regionCode]));
  const geoDimensions=new Map([...provinceDimensions,...municipalityDimensions].map(row=>[String(row.codeDagri),row]));
@@ -114,6 +114,31 @@ export function matchImportRegion(raw:TransferRow,mapping:Mapping,refs:Geography
  const reason:RegionMatchReason=typo?.reason??'EXACT';
  return {system,reason,targetCode,targetName,sourceCode,sourceName,corrected:{...raw,[mapping.code]:targetCode,[mapping.name]:targetName}};
 }
+// Conflicting identities need a human decision. Never include these in bulk matches.
+export function manualRegionChoices(raw:TransferRow,mapping:Mapping,refs:Geography,system:'BPS'|'KEMENDAGRI',level?:ImportRegionLevel):RegionChoice[]{
+ if(!mapping.code||!mapping.name)return [];
+ const sourceName=text(raw[mapping.name]),sourceCode=text(raw[mapping.code]);
+ const byCode=lookupImportRegion(sourceCode,system,refs);
+ const choices:RegionChoice[]=[];
+ function option(found:RegionLookup,reason:RegionChoice['reason']){
+  const {region,dimension}=found;
+  if(!region.active||!dimension.active||(level&&level!==(region.level==='PROV'?'PROV':'KABKOTA')))return;
+  const code=String(system==='BPS'?dimension.codeBps:dimension.codeDagri);
+  if(lookupImportRegion(code,system,refs)?.region.code!==region.code||choices.some(item=>item.code===code))return;
+  choices.push({code,name:region.name,reason});
+ }
+ if(sourceName){
+  const named:RegionLookup[]=[];
+  for(const region of refs.regions){
+   const dimension=refs.geoDimensions.get(region.code);
+   if(dimension&&matchesRegionName(sourceName,region,dimension))named.push({region,dimension});
+  }
+  if(named.length===1)option(named[0],'KEEP_NAME');
+ }
+ if(byCode)option(byCode,'KEEP_CODE');
+ return choices;
+}
+
 export function validateMapping(mapping:Mapping,columns:string[],dataset:TransferDataset){
  const selected=Object.values(mapping).filter(Boolean);
  if(Object.keys(mapping).some(k=>!datasetFields(dataset).includes(k as keyof Mapping))||selected.some(c=>!columns.includes(c))||new Set(selected).size!==selected.length||requiredFields(dataset).some(f=>!mapping[f]))throw new HttpError(422,'Petakan field wajib ke kolom sumber yang berbeda dan tersedia.');

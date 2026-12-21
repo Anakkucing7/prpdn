@@ -122,6 +122,10 @@
 .workflow-edit-suggestion { display: grid; gap: 8px; justify-items: start; padding: 16px; border: 1px solid #cfdeeb; border-radius: 6px; background: #f3f7fb; }
 .workflow-edit-suggestion h3 { font-weight: 650; color: #102d50; }
 .workflow-edit-suggestion p { color: #475c72; overflow-wrap: anywhere; }
+.workflow-edit-suggestion { grid-template-columns: minmax(0,1fr); scroll-margin-block: 16px; }
+.workflow-edit-suggestion:focus-visible { outline: 2px solid #1769c2; outline-offset: 2px; }
+.workflow-region-option { display: grid; gap: 8px; width: 100%; min-width: 0; padding-top: 12px; border-top: 1px solid #cfdeeb; overflow-wrap: anywhere; }
+.workflow-region-option button { justify-self: start; min-height: 40px; height: auto; max-width: 100%; white-space: normal; }
 .workflow-confirm { display: flex; flex-wrap: wrap; gap: 20px; justify-content: space-between; align-items: center; padding: 24px 0; }
 .workflow-confirm > div:first-child { flex: 1 1 300px; }
 .workflow-confirm h2, .workflow-result h2 { font-size: 18px; font-weight: 600; color: #0b2743; }

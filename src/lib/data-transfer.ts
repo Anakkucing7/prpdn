@@ -75,7 +75,8 @@ export const regionMatchReasonLabels:Record<RegionMatchReason,string>={
  CODE_TYPO:'Namanya cocok. Kodenya tampak salah ketik dan kode dari file belum terdaftar.',
 };
 export type RegionCorrection={code:string;name:string;reason:RegionMatchReason};
-export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];regionCorrection?:RegionCorrection|null;status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
+export type RegionChoice={code:string;name:string;reason:'KEEP_NAME'|'KEEP_CODE'};
+export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];regionCorrection?:RegionCorrection|null;regionChoices?:RegionChoice[];status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
 export const reviewDecisionFilters=['all','PENDING','ACCEPT','REJECT','IGNORE'] as const;
 export type ReviewDecisionFilter=(typeof reviewDecisionFilters)[number];
 export const reviewFindingFilters=['all','ERROR'] as const;

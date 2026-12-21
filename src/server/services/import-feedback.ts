@@ -2,7 +2,7 @@ import 'server-only';
 import type {ImportBatch,ImportRow} from '@/generated/prisma/client';
 import {transferFields,type Finding,type ImportRegionLevel,type Mapping,type Normalized,type RegionCorrection,type TransferField,type TransferRow} from '@/lib/data-transfer';
 import {db} from '../db';
-import {geographyReferences,identity,lookupImportRegion,matchImportRegion} from './import-rules';
+import {geographyReferences,identity,lookupImportRegion,manualRegionChoices,matchImportRegion} from './import-rules';
 
 const regionIssues=new Set(['REGION','REGION_NAME','LEVEL','REGION_PARENT']);
 const existingIssues=new Set(['DB_CONFLICT','DB_DUPLICATE']);
@@ -75,14 +75,18 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourc
  }
  return foundRows.map(({row,findings,raw,normalized})=>{
   let regionCorrection:RegionCorrection|null=null;
-  if(geography&&findings.some(finding=>finding.severity==='ERROR'&&['REGION','REGION_NAME'].includes(finding.code))){
+  const regionError=findings.some(finding=>finding.severity==='ERROR'&&['REGION','REGION_NAME','LEVEL'].includes(finding.code));
+  if(geography&&regionError){
    const candidate=matchImportRegion(raw,mapping,geography,codeSystem);
    if(candidate){
-    const region=lookupImportRegion(candidate.targetCode,codeSystem,geography)?.region;
+    const target=lookupImportRegion(candidate.targetCode,codeSystem,geography);
+    const region=target?.region;
     const level=region?.level==='PROV'?'PROV':'KABKOTA';
-    if(region&&(!expectedLevel||level===expectedLevel))regionCorrection={code:candidate.targetCode,name:candidate.targetName,reason:candidate.reason};
+    if(region?.active&&target?.dimension.active&&(!expectedLevel||level===expectedLevel))regionCorrection={code:candidate.targetCode,name:candidate.targetName,reason:candidate.reason};
    }
   }
+  const regionChoices=geography&&regionError&&!regionCorrection
+   ?manualRegionChoices(raw,mapping,geography,codeSystem,expectedLevel):[];
   const explainedFindings=findings.map(finding=>{
    const field=fieldForFinding(finding,raw,mapping,batch.dataset);
    let message=simpleMessage(finding,field,raw,mapping,batch.dataset);
@@ -102,6 +106,8 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourc
       message+=` Saran dari master wilayah ${regionCorrection.name}, kode ${codeLabel} ${regionCorrection.code}.`;
       hasRegionMatch=true;
      }
+     else if(regionChoices.length>1)message+=' Cocokkan dengan sumber, lalu pilih wilayah pemilik nilai ini.';
+     else if(regionChoices.length)message+=' Periksa pasangan kode dan nama yang tersedia sebelum memilih.';
      else if(code)message+=' Pastikan kabupaten/kota atau provinsi pemilik nilai, lalu perbaiki kode dan nama di baris ini.';
     }else if(finding.code==='LEVEL'){
      message=master?`${master.region.name} di database tercatat sebagai ${master.region.level==='PROV'?'provinsi':master.region.level==='KOTA'?'kota':'kabupaten'}. Periksa apakah wilayah ini sesuai dengan tingkat wilayah pada dataset dan sheet.`:'Tingkat wilayah pada baris ini berbeda dari dataset. Periksa kode dan nama wilayah.';
@@ -120,6 +126,6 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourc
    }
    return {...finding,field,hasRegionMatch,message};
   });
-  return {...row,regionCorrection,findings:explainedFindings};
+  return {...row,regionCorrection,regionChoices,findings:explainedFindings};
  });
 }
