@@ -12,7 +12,7 @@ const countFormat=new Intl.NumberFormat('id-ID');
 const pageSize=25;
 
 const instructions:Record<RegionMatchMode,string>={
- SAFE:'Untuk kode dan nama yang cocok atau salah ketik ringan.',
+ SAFE:'Cocokkan kode lama, perbedaan acuan BPS dan Kemendagri, atau salah ketik ringan.',
  KEEP_NAME:'Jika nama di file benar, cari kode resminya dari master.',
  KEEP_CODE:'Jika kode di file benar, ambil nama resminya dari master.',
 };
@@ -113,8 +113,8 @@ export function RegionMatchPreview({id,disabled,onApplied}:{id:string;disabled:b
     <p className="workflow-selection-count" role="status">{countFormat.format(rows.length)} usulan · {countFormat.format(preview.manualCount)} baris bermasalah di luar usulan ini</p>
     {mode!=='SAFE'&&<p className="workflow-match-note">Hanya konflik kode dan nama yang belum ditinjau. Periksa acuan pada berkas asli. Baris ganda dan baris dengan kesalahan lain dilewati.</p>}
     {preview.master&&<div className="workflow-match-note">
-     <p>{preview.master.provinces} provinsi dan {preview.master.municipalities} kabupaten/kota di database cocok dengan <a href="https://sig.bps.go.id/kode-relasi" target="_blank" rel="noopener noreferrer"><u>acuan BPS Semester I 2025 dan Kemendagri 2025</u></a>.</p>
-     <p>Nama wilayah juga mengacu pada <a href={release.bpsDecisionUrl} target="_blank" rel="noopener noreferrer"><u>Keputusan Kepala BPS No. {release.bpsDecision}</u></a>. Terakhir diperiksa {new Date(release.checkedOn).toLocaleDateString('id-ID',{dateStyle:'long',timeZone:'Asia/Jakarta'})}.</p>
+     <p>{preview.master.provinces} provinsi dan {preview.master.municipalities} kabupaten/kota cocok dengan <a href="https://geoservices.big.go.id/rbi/rest/services/BATASWILAYAH/BATAS_KABKOTA_AR/MapServer" target="_blank" rel="noopener noreferrer"><u>peta BIG edisi {release.bigEdition}</u></a>. Nama wilayah juga mengacu pada <a href={release.bpsDecisionUrl} target="_blank" rel="noopener noreferrer"><u>Keputusan Kepala BPS No. {release.bpsDecision}</u></a>.</p>
+     <p>Untuk menghubungkan kedua sistem kode, kami memakai <a href="https://sig.bps.go.id/kode-relasi" target="_blank" rel="noopener noreferrer"><u>tabel padanan BPS Semester I 2025 dan Kemendagri 2025</u></a>. Terakhir diperiksa {new Date(release.checkedOn).toLocaleDateString('id-ID',{dateStyle:'long',timeZone:'Asia/Jakarta'})}.</p>
      {preview.master.unlinked>0&&<details>
       <summary>{preview.master.unlinked} wilayah tidak digunakan. Lihat penyebabnya</summary>
       <ul>{preview.master.issues?.map(issue=><li key={issue.code}>{issue.code} · {issue.name} — {issue.reason}</li>)}</ul>

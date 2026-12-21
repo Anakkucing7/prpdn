@@ -6,6 +6,10 @@ Source: [SalzBytes/wilayah_indonesia](https://github.com/SalzBytes/wilayah_indon
 
 ## Pemeriksaan acuan
 
+Saat validasi, kode administrasi, nama, jenis wilayah dan provinsi induk juga harus cocok dengan salinan BIG edisi Juni 2026. Skrip audit memeriksa kode, nama, dan induk 514 kabupaten/kota terhadap layanan BIG. Tahun edisi BIG tidak mengubah periode tabel relasi yang diterbitkan BPS.
+
+Untuk impor dengan kode lama, `src/data/region-kemendagri-history.json` menyimpan 26 padanan kabupaten/kota dari [Papua](https://sig.bps.go.id/api/v1/kode-relasi/regencies/94?periode_bps=2020_1&periode_pum=2020) dan [Papua Barat](https://sig.bps.go.id/api/v1/kode-relasi/regencies/91?periode_bps=2020_1&periode_pum=2020) dalam edisi 2020. Setiap nama dan jenis wilayah dicocokkan ke satu wilayah di acuan 2025. Kode lama hanya digunakan untuk saran dengan persetujuan admin. Kode tidak ditambahkan sebagai wilayah baru karena angka yang sama bisa dipakai di sistem BPS untuk wilayah berbeda.
+
 Per 21 Desember 2026, [daftar periode relasi](https://sig.bps.go.id/api/v1/kode-relasi/period-mapping) menyediakan padanan terbaru BPS Semester I 2025 dengan Kemendagri 2025. Edisi peta kabupaten/kota [BIG](https://geoservices.big.go.id/rbi/rest/services/BATASWILAYAH/BATAS_KABKOTA_AR/MapServer) yang diperiksa adalah Juni 2026. Skrip berikut juga mendeteksi jika periode padanan atau edisi peta berubah.
 
 Seluruh 552 kode BPS juga terdapat pada lampiran [Keputusan Kepala BPS No. 135 Tahun 2026](https://jdih.bps.go.id/public/dokumen-hukum/eyJpdiI6IjZSa2M4NTBMb0pjVklncytvZlFmM3c9PSIsInZhbHVlIjoiVUhMNWRxSnFKWDN3V0RwNzJMQ0lRZz09IiwibWFjIjoiNjlkOWM3ZGYxZDlkNGMxNWZiY2JhODI1Njk0ZDM3Y2EzMWUyMTNlZGIyM2NlMTljZjA4NjQ4MTBiNWNhYTI3MCIsInRhZyI6IiJ9) mengenai wilayah kerja statistik Semester II 2025. Sepuluh variasi nama (termasuk dua perbedaan tanda hubung) pada judul kelompok wilayah disimpan di `src/data/region-reference-release.json` beserta identitas dokumen. Nama dicocokkan hanya pada kode BPS yang bersangkutan. Contohnya, Jakarta Selatan berkode BPS 3171 dan Kemendagri 3174.

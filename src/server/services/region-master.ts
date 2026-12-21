@@ -1,6 +1,10 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import release from '../../data/region-reference-release.json';
+import history from '../../data/region-kemendagri-history.json';
+import spatial from '../../data/spatial-reference.json';
+
+const administrativeAreas=new Map(spatial.regions.map(area=>[area.code,area]));
 
 // BPS decree 135/2026 uses shorter names on a few headings. Key by BPS,
 // since the same digits may identify a different city under Kemendagri.
@@ -30,6 +34,13 @@ type Area={name:string;level:string;active:boolean;provinceCode:string|null};
 type Dimension={codeBps:number;nameBps:string;nameDagri:string;level:string;active:number;type?:number;codeDagriDotted?:string};
 const compatible=(name:string,expected:string,level:string)=>
  (!nameLevel(name)||nameLevel(name)===level)&&canonicalName(name)===canonicalName(expected);
+
+// Historical PUM codes are scoped to Kemendagri, never registered as global aliases.
+const previous=new Map<string,{current:string;name:string}>(Object.entries(history));
+export function historicalKemendagri(code:string){
+ if(byCode.has(code))return undefined;
+ return previous.get(code);
+}
 const compatibleBps=(name:string,row:typeof regionReference[number])=>
  compatible(name,row.nameBps,row.level)||!!(currentBpsName(row.bps)&&compatible(name,currentBpsName(row.bps),row.level));
 
@@ -57,7 +68,11 @@ export function auditRegionMaster(areas:ReadonlyMap<string,Area>,dimensions:Read
  }
  function problem(code:string){
   const row=byCode.get(code),area=areas.get(code),dim=dimensions.get(code);
-  if(!row)return 'Belum ada dalam acuan tahun 2025.';
+  const official=administrativeAreas.get(code);
+  if(!official)return 'Belum ada di peta BIG edisi '+release.bigEdition+'.';
+  if(!row)return 'Belum ada di tabel padanan BPS dan Kemendagri.';
+  if(official.level!==row.level||official.provinceCode!==row.parent||!compatible(official.name,row.nameDagri,row.level))
+   return 'Kode, nama, jenis atau provinsi induk berbeda antara BIG dan tabel padanan.';
   if(!area||!dim)return 'Belum lengkap di database.';
   if(!area.active||dim.active!==1)return 'Wilayah tidak aktif.';
   if(conflicts.has(code)||String(dim.codeBps)!==row.bps||

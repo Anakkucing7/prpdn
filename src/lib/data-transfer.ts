@@ -68,9 +68,10 @@ export function suggestedMapping(columns:string[],dataset:TransferDataset,level?
 }
 export type Finding={severity:'ERROR'|'WARNING';code:string;message:string;field?:TransferField;hasRegionMatch?:boolean};
 export type Normalized={dataset:TransferDataset;code:string;regionCode:string|null;name:string;year:number;yearId:number|null;value:string|null;endValue:string|null;pillarId:number|null;indicator:string|null;unit:string|null;period:string|null;category:string|null;population:string|null;povertyLine:string|null};
-export type RegionMatchReason='EXACT'|'NAME_TYPO'|'CODE_TYPO';
+export type RegionMatchReason='EXACT'|'NAME_TYPO'|'CODE_TYPO'|'HISTORICAL';
 export const regionMatchReasonLabels:Record<RegionMatchReason,string>={
  EXACT:'Kode dan nama cocok dengan master wilayah.',
+ HISTORICAL:'Nama dan kode lama cocok. Gunakan kode Kemendagri yang berlaku sekarang.',
  NAME_TYPO:'Kodenya cocok. Nama di file tampak salah ketik.',
  CODE_TYPO:'Namanya cocok. Kodenya tampak salah ketik dan kode dari file belum terdaftar.',
 };
@@ -79,7 +80,7 @@ export type RegionChoice={code:string;name:string;reason:'KEEP_NAME'|'KEEP_CODE'
 export const regionMatchModes=['SAFE','KEEP_NAME','KEEP_CODE'] as const;
 export type RegionMatchMode=typeof regionMatchModes[number];
 export const regionMatchLabels:Record<RegionMatchMode,string>={
- SAFE:'Padanan jelas dan typo',
+ SAFE:'Kode lama dan salah ketik',
  KEEP_NAME:'Ikuti nama, perbaiki kode',
  KEEP_CODE:'Ikuti kode, perbaiki nama',
 };

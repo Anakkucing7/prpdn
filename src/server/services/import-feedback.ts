@@ -58,14 +58,25 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourc
  const mapping=batch.mapping as Mapping;
  const foundRows=rows.map(row=>({row,findings:row.findings as Finding[],raw:(row.corrected??row.original) as TransferRow,normalized:row.normalized as unknown as Normalized|null}));
  const currentKeys=foundRows.flatMap(({normalized,findings})=>normalized?.regionCode&&findings.some(finding=>existingIssues.has(finding.code))?[normalized]:[]);
- const [geography,stored,availableYears]=await Promise.all([
+ const [geography,stored,availableYears,peers]=await Promise.all([
   foundRows.some(({findings})=>findings.some(finding=>regionIssues.has(finding.code)))?geographyReferences():null,
   currentKeys.length?db().observation.findMany({
    where:{dataset:batch.dataset,regionCode:{in:[...new Set(currentKeys.flatMap(key=>key.regionCode?[key.regionCode]:[]))]},year:{in:[...new Set(currentKeys.map(key=>key.year))]}},
    select:{dataset:true,regionCode:true,sourceCode:true,year:true,value:true,endValue:true,pillarId:true,indicator:true,category:true,period:true,unit:true},
   }):[],
   batch.dataset!=='rpjmd'&&foundRows.some(({findings})=>findings.some(finding=>finding.code==='YEAR'))?db().dimTime.findMany({select:{id:true,year:true}}):[],
+  foundRows.some(({findings})=>findings.some(f=>f.code==='DUPLICATE'))?db().importRow.findMany({
+   where:{batchId:batch.id,decision:{not:'REJECT'}},select:{id:true,rowNumber:true,normalized:true},
+  }):[],
  ]);
+ const peersByKey=new Map<string,Array<Pick<ImportRow,'id'|'rowNumber'>>>();
+ for(const peer of peers){
+  if(!peer.normalized)continue;
+  const key=identity(peer.normalized as unknown as Normalized);
+  const group=peersByKey.get(key);
+  if(group)group.push(peer);
+  else peersByKey.set(key,[peer]);
+ }
  const matches=new Map<string,Array<(typeof stored)[number]>>();
  for(const item of stored){
   const key=identity(item);
@@ -91,6 +102,12 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourc
    const field=fieldForFinding(finding,raw,mapping,batch.dataset);
    let message=simpleMessage(finding,field,raw,mapping,batch.dataset);
    let hasRegionMatch=false;
+   if(finding.code==='DUPLICATE'&&normalized?.regionCode){
+    const other=peersByKey.get(identity(normalized))?.find(peer=>peer.id!==row.id);
+    message=other
+     ?`Data ini juga muncul di baris ${other.rowNumber}. Bandingkan kedua baris, lalu perbaiki atau tolak yang keliru.`
+     :'Saat diunggah, data ini muncul dua kali. Sekarang tidak ada baris lain dengan identitas yang sama. Klik Periksa, lalu terima jika datanya benar.';
+   }
    if(finding.code==='YEAR'&&mapping.year){
     const year=String(raw[mapping.year]??'').trim();
     if(availableYears.some(entry=>String(entry.id)===year||String(entry.year)===year))message=`Tahun atau ID waktu ${year} sekarang tersedia di database. Buka baris ini dan periksa ulang.`;
@@ -105,7 +122,10 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourc
     else if(finding.code==='REGION_NAME'||finding.code==='REGION'){
      message=master?`Kode ${codeLabel} ${code} di database adalah ${master.region.name}. Nama di file tertulis “${name}”.`:
       code?`Kode ${codeLabel} ${code} untuk “${name}” belum ditemukan di database.`:'Isi kode wilayah dari sumber data.';
-     if(regionCorrection){
+     if(regionCorrection?.reason==='HISTORICAL'){
+      message=`${regionCorrection.name} sudah terdaftar. Kode Kemendagri ${code} di file adalah kode lama. Kode sekarang ${regionCorrection.code}. Pilih “Kode lama dan salah ketik” untuk memperbaiki beberapa baris sekaligus.`;
+      hasRegionMatch=true;
+     }else if(regionCorrection){
       message+=` Saran dari master wilayah ${regionCorrection.name}, kode ${codeLabel} ${regionCorrection.code}.`;
       hasRegionMatch=true;
      }

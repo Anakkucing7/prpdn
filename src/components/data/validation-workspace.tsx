@@ -26,7 +26,7 @@ function RowFindings({row,mapping,onEdit,showMatch=false,showMaster=false,region
   const field=finding.field&&mapping[finding.field]?finding.field:undefined;
   const target=rowEditId(row.id,field);
   const regionLink=!['REGION','REGION_NAME','LEVEL'].includes(finding.code)?'Periksa kode dan nama wilayah':row.regionCorrection?'Lihat saran perbaikan':row.regionChoices?.length?'Pilih wilayah yang benar':'Periksa kode dan nama wilayah';
-  const label=field==='code'&&mapping.name?regionLink:field?`Periksa ${transferFields[field].toLocaleLowerCase('id-ID')}`:'Periksa baris';
+  const label=finding.code==='DUPLICATE'?'Periksa baris':field==='code'&&mapping.name?regionLink:field?`Periksa ${transferFields[field].toLocaleLowerCase('id-ID')}`:'Periksa baris';
   return <li key={index} data-severity={finding.severity}>
    <strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong>
    <span>{finding.message}</span>

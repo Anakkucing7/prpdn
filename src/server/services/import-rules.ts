@@ -4,7 +4,7 @@ import {Prisma} from '@/generated/prisma/client';
 import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type Finding,type ImportRegionLevel,type RegionChoice,type RegionMatchReason,requiredFields,datasetFields} from '@/lib/data-transfer';
 import {HttpError} from '../access';
 import {db} from '../db';
-import {auditRegionMaster,bridgeBpsName,canonicalName,currentBpsName,nameLevel,referenceOwner} from './region-master';
+import {auditRegionMaster,bridgeBpsName,canonicalName,currentBpsName,historicalKemendagri,nameLevel,referenceOwner} from './region-master';
 type Client=Prisma.TransactionClient;
 export async function geographyReferences(client:Client=db()){
  const [regions,regionCodes,provinceDimensions,municipalityDimensions]=await Promise.all([
@@ -113,6 +113,20 @@ export function matchImportRegion(raw:TransferRow,mapping:Mapping,refs:Geography
 
  const system=declaredMatch||!alternateMatch?codeSystem:alternateSystem;
  const exact=declaredMatch??alternateMatch;
+ const previous=codeSystem==='KEMENDAGRI'&&!registered?historicalKemendagri(normalizedCode(sourceCode,codeSystem)):undefined;
+ if(previous&&(!exact||exact.region.code===previous.current)){
+  const target=lookupImportRegion(previous.current,'KEMENDAGRI',refs);
+  if(!target||target.region.level!==nameLevel(previous.name)||canonicalName(sourceName)!==canonicalName(previous.name)||
+   !matchesRegionName(sourceName,target.region,target.dimension))return null;
+  // A bare name such as Sorong could refer to either the city or the regency.
+  if(!nameLevel(sourceName)&&refs.regions.some(other=>{
+   const dim=refs.geoDimensions.get(other.code);
+   return other.code!==previous.current&&dim&&matchesRegionName(sourceName,other,dim);
+  }))return null;
+  const targetName=target.region.name,targetCode=previous.current;
+  return {system:codeSystem,reason:'HISTORICAL' as const,targetCode,targetName,sourceCode,sourceName,
+   corrected:{...raw,[mapping.code]:targetCode,[mapping.name]:targetName}};
+ }
  const typo=exact?null:typoRegion(sourceCode,sourceName,refs,codeSystem,registered);
  const found=exact??typo?.found;
  if(!found||!refs.master.usable.has(found.region.code))return null;

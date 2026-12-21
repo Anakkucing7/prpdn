@@ -10,6 +10,7 @@ import {Prisma} from '@/generated/prisma/client';
 import * as transfer from './data-transfer';
 import * as master from '../server/services/region-master';
 import spatial from '../data/spatial-reference.json';
+import history from '../data/region-kemendagri-history.json';
 
 function service<T>(name:string, dependencies:Record<string,unknown>):T {
  const source=readFileSync('src/server/services/'+name+'.ts','utf8');
@@ -111,13 +112,47 @@ test('simple spelling errors keep one suggestion and leave source data intact',a
  assert.equal(code.regionCorrection?.code,'1201');
 });
 
+test('historical Kemendagri recommendations require exact region, level and verified current master',async()=>{
+ const refs=await rules.geographyReferences();
+ for(const [old,entry] of Object.entries(history)){
+  const match=rules.matchImportRegion(raw(old,entry.name),mapping,refs,'KEMENDAGRI');
+  assert.equal(match?.reason,'HISTORICAL',old);
+  assert.equal(match?.targetCode,entry.current);
+  assert.equal(rules.lookupImportRegion(old,'KEMENDAGRI',refs),null);
+ }
+ const row=await explain('91.01','Kabupaten Merauke');
+ assert.match(row.findings[0].message,/kode lama.*9301/);
+ assert.ok(row.findings[0].hasRegionMatch);
+ assert.equal((await explain('9101','Kabupaten Fak Fak','BPS')).regionCorrection?.code,'9101');
+ assert.equal((await explain('9101','Kabupaten Merauke','BPS')).regionCorrection,null);
+ for(const [code,name] of [['9116','Kabupaten Merauke'],['9101','Kota Merauke'],['9201','Sorong'],['9117','Kabupaten Mapi']]){
+  assert.equal(rules.matchImportRegion(raw(code,name),mapping,refs,'KEMENDAGRI'),null);
+ }
+ refs.master.usable.delete('9301');
+ assert.equal(rules.matchImportRegion(raw('9101','Merauke'),mapping,refs,'KEMENDAGRI'),null);
+});
+
+test('duplicate advice reflects currently matching rows across the batch',async()=>{
+ const normalized={dataset:'kfd',regionCode:'9120',year:2025};
+ const peer={id:'other',rowNumber:8,normalized};
+ const peers=[peer];
+ const dbMock={importRow:{findMany:async()=>peers}};
+ const feedback=service<{explainImportRows:Explain}>('import-feedback',{...deps,'../db':{db:()=>dbMock},'./import-rules':service('import-rules',{...deps,'node:crypto':{createHash}})});
+ const explainDuplicate=async()=> (await feedback.explainImportRows({id:'batch',dataset:'kfd',mapping},[{
+  id:'current',original:raw('9120','Kabupaten Mamberamo Raya'),normalized,findings:[{code:'DUPLICATE',severity:'ERROR',message:'Identitas berulang'}],
+ }],'KABKOTA'))[0].findings[0].message;
+ assert.match(await explainDuplicate(),/baris 8/);
+ peers.pop();
+ assert.match(await explainDuplicate(),/Sekarang tidak ada baris lain/);
+});
+
 test('batch corrections require a specific source choice and skip ambiguous, duplicate and rejected rows',async()=>{
  const batch={id:'example',version:2,filename:'fact_kfd_kabkota.csv',dataset:'kfd',mapping:{...mapping,year:'year',value:'rasio_kfd'},codeSystem:'KEMENDAGRI',status:'REVIEW'};
  const row={id:'first',rowNumber:2,version:1,status:'ERROR',decision:'PENDING',findings:[{severity:'ERROR',code:'REGION_NAME'}],
   original:{...raw('1202',areas[0][2]),year:2022}};
  const rows=[row,{...row,id:'rejected',decision:'REJECT'},{...row,id:'ambiguous',original:{...row.original,[mapping.name]:'Contoh',[mapping.code]:'1203'}}];
  const empty={findMany:async()=>[]};
- const database={...db(),year:empty,dimTime:{findMany:async()=>[{year:2022,id:2022}]},dimPillarIdsd:empty,indicator:empty,
+ const database={...db(),year:empty,dimTime:{findMany:async()=>[2022,2023,2024,2025].map(year=>({year,id:year}))},dimPillarIdsd:empty,indicator:empty,
   observation:empty,importRow:{findMany:async()=>rows}};
  const dependencies={...deps,'../db':{db:()=>database},'node:crypto':{createHash},'@/generated/prisma/client':{Prisma}};
  type Preview=(id:string,actor:unknown,mode?:transfer.RegionMatchMode)=>Promise<transfer.RegionMatchPreview>;
@@ -137,4 +172,20 @@ test('batch corrections require a specific source choice and skip ambiguous, dup
  assert.notEqual(names.fingerprint,codes.fingerprint);
  rows.push({...row,id:'duplicate'});
  assert.equal((await preview(batch.id,admin,'KEEP_NAME')).suggestions.length,0);
+ rows.length=0;
+ for(const [old,entry] of Object.entries(history)){
+  if(old==='9271')continue;
+  const name=regions.find(region=>region.code===entry.current)!.name;
+  for(const year of old.startsWith('91')?[2022,2023,2024]:[2022]){
+   rows.push({...row,id:old+'-'+year,original:{...raw(old,name),year},findings:[{severity:'ERROR',code:'REGION'}]});
+  }
+ }
+ rows.push({...row,id:'pending-duplicate',original:{...raw('9120','Kabupaten Mamberamo Raya'),year:2025},findings:[{severity:'ERROR',code:'DUPLICATE'}]});
+ const plan=await preview(batch.id,admin);
+ assert.equal(plan.suggestions.length,65);
+ assert.equal(plan.manualCount,1);
+ assert.ok(plan.suggestions.every(s=>s.reason==='HISTORICAL'&&s.value==='1.282'));
+ assert.equal(plan.suggestions.find(s=>s.rowId==='9116-2023')?.targetCode,'9302');
+ rows.push({...rows[0],id:'collision'});
+ assert.equal((await preview(batch.id,admin)).suggestions.length,64);
 });

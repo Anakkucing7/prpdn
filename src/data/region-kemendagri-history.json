@@ -1,0 +1,106 @@
+{
+  "9101": {
+    "current": "9301",
+    "name": "KAB. MERAUKE"
+  },
+  "9102": {
+    "current": "9501",
+    "name": "KAB. JAYAWIJAYA"
+  },
+  "9104": {
+    "current": "9401",
+    "name": "KAB. NABIRE"
+  },
+  "9107": {
+    "current": "9402",
+    "name": "KAB. PUNCAK JAYA"
+  },
+  "9108": {
+    "current": "9403",
+    "name": "KAB. PANIAI"
+  },
+  "9109": {
+    "current": "9404",
+    "name": "KAB. MIMIKA"
+  },
+  "9112": {
+    "current": "9502",
+    "name": "KAB PEGUNUNGAN BINTANG"
+  },
+  "9113": {
+    "current": "9503",
+    "name": "KAB. YAHUKIMO"
+  },
+  "9114": {
+    "current": "9504",
+    "name": "KAB. TOLIKARA"
+  },
+  "9116": {
+    "current": "9302",
+    "name": "KAB. BOVEN DIGOEL"
+  },
+  "9117": {
+    "current": "9303",
+    "name": "KAB. MAPPI"
+  },
+  "9118": {
+    "current": "9304",
+    "name": "KAB. ASMAT"
+  },
+  "9121": {
+    "current": "9505",
+    "name": "KAB. MAMBERAMO TENGAH"
+  },
+  "9122": {
+    "current": "9506",
+    "name": "KAB. YALIMO"
+  },
+  "9123": {
+    "current": "9507",
+    "name": "KAB. LANNY JAYA"
+  },
+  "9124": {
+    "current": "9508",
+    "name": "KAB. NDUGA"
+  },
+  "9125": {
+    "current": "9405",
+    "name": "KAB. PUNCAK"
+  },
+  "9126": {
+    "current": "9406",
+    "name": "KAB. DOGIYAI"
+  },
+  "9127": {
+    "current": "9407",
+    "name": "KAB. INTAN JAYA"
+  },
+  "9128": {
+    "current": "9408",
+    "name": "KAB. DEIYAI"
+  },
+  "9201": {
+    "current": "9601",
+    "name": "KAB. SORONG"
+  },
+  "9204": {
+    "current": "9602",
+    "name": "KAB. SORONG SELATAN"
+  },
+  "9205": {
+    "current": "9603",
+    "name": "KAB. RAJA AMPAT"
+  },
+  "9209": {
+    "current": "9604",
+    "name": "KAB. TAMBRAUW"
+  },
+  "9210": {
+    "current": "9605",
+    "name": "KAB. MAYBRAT"
+  },
+  "9271": {
+    "current": "9671",
+    "name": "KOTA SORONG"
+  }
+}

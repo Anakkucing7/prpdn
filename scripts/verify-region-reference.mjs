@@ -39,6 +39,17 @@ for(const row of periods){
 }
 const big=await readOfficial(map.service+'?f=json');
 assert.equal(big.serviceDescription.trim(),map.edition,'Periksa edisi terbaru batas wilayah BIG.');
+const query=new URLSearchParams({where:'1=1',outFields:'KDPKAB,KDPPUM,WADMKK',returnGeometry:'false',f:'json'});
+const layer=await readOfficial(map.service+'/0/query?'+query);
+assert.ok(!layer.exceededTransferLimit&&Array.isArray(layer.features),'Data wilayah BIG tidak lengkap.');
+const administrative=new Map(layer.features.map(({attributes:a})=>[a.KDPKAB?.replace('.',''),a]).filter(([code])=>/^\d{4}$/.test(code)));
+const clean=name=>name.toUpperCase().replace(/^(KABUPATEN |KOTA )/,'').replace(/[ .]/g,'');
+for(const area of map.regions.filter(area=>area.level!=='PROV')){
+ const live=administrative.get(area.code);
+ assert.equal(live?.KDPPUM,area.provinceCode,area.code);
+ assert.equal(clean(live.WADMKK),clean(area.name),area.code);
+}
+assert.equal(administrative.size,514,'Periksa perubahan jumlah wilayah BIG.');
 const provinces=await get('provinces');
 assert.equal(provinces.length,38);
 const seen=new Set(),dagriCodes=new Set();
