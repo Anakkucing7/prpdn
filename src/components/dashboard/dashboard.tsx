@@ -3,7 +3,7 @@
 import idsdFixture from '@/data/idsd.json';
 import { TrendDelta } from "@/components/trend-delta";
 import { deltaText } from "@/lib/trend";
-import { regions } from "@/lib/regions";
+import type { RegionRecord } from "@/lib/regions";
 import { RegionLevel, RegionalControls } from '@/components/data/regional-controls';
 import { matchesRegion } from '@/lib/regional-filter';
 import { idsdObservation } from '@/lib/idsd-observations';
@@ -33,12 +33,12 @@ function Methodology() {
   return <Dialog><DialogTrigger asChild><Button variant="outline"><BookOpen />Sumber & metodologi</Button></DialogTrigger>
     <DialogContent className="methodology-dialog"><DialogHeader><DialogTitle>Sumber & metodologi</DialogTitle><DialogDescription>Ringkasan analitis dari {data.workbook}. Sumber tidak mencantumkan waktu pembaruan.</DialogDescription></DialogHeader>
       <div className="methodology-content" tabIndex={0} role="region" aria-label="Penjelasan sumber dan metodologi">
-        <h3>Cakupan dan agregasi</h3><p>Dashboard menampilkan 38 provinsi pada master wilayah saat ini, untuk tahun 2022–2024. Mode kabupaten/kota menggunakan IDSD dengan padanan kode pasti; duplikat identik digabung dan konflik ditandai kosong. KFD, EPPD, dan kemiskinan belum tersedia pada fixture tingkat kabupaten/kota.</p>
+        <h3>Cakupan dan agregasi</h3><p>Peta mengikuti master wilayah aktif. Wilayah baru ditampilkan sebagai titik jika batasnya belum tersedia. Nilai indikator mengikuti tahun dan wilayah yang ada di workbook. Mode kabupaten/kota menampilkan IDSD dengan padanan kode yang sudah dipastikan.</p>
         <p>Rata-rata adalah rerata sederhana provinsi dengan nilai numerik, tanpa bobot penduduk. Angka ini bukan indeks nasional atau persentase kemiskinan nasional. Nilai kosong tidak dianggap nol. Peringkat mengikuti nilai numerik, bukan penilaian kinerja lintas indikator.</p>
         <h3>Tren dan pilar</h3><p>Garis pembanding IDSD memakai {data.regions.filter(r => data.years.every(y => observation("idsd", y, r.code, "Maret")?.value != null)).length} kode provinsi yang memiliki nilai pada ketiga tahun. Pemekaran Papua tetap membatasi keterbandingan wilayah dari waktu ke waktu. Profil pilar memakai provinsi yang tersedia pada tahun terpilih, pada skala 0–5.</p>
         <p>Dalam fixture, 36 baris pilar bernama MALUKU UTARA dipetakan dari kode 81 ke 82 sesuai nama pada master. Nilai skor dan workbook asli tidak diubah. Semua nomor baris koreksi disimpan bersama fixture.</p>
         <h3>Peta dan kelengkapan</h3><p>Batas dari BIG edisi Juni 2026, memakai kode Kemendagri/PUM yang sama dengan master. Batas provinsi digabung dari kabupaten/kota lalu disederhanakan untuk tampilan. Latar Indonesia memakai Natural Earth. Geometri untuk eksplorasi, bukan penegasan batas hukum.</p>
-        <p>Cakupan = jumlah provinsi dengan nilai numerik ÷ 38 provinsi master saat ini. Angka cakupan tidak menyatakan data sudah tervalidasi. KFD dan EPPD masih menggunakan cakupan 34 provinsi; Bengkulu 2024 berstatus Tidak Dinilai pada EPPD. Periode Maret dan September kemiskinan dipisahkan.</p>
+        <p>Cakupan dihitung dari jumlah wilayah dengan nilai numerik dibandingkan jumlah wilayah dalam pilihan. Angka cakupan tidak menyatakan data sudah tervalidasi. Periode Maret dan September kemiskinan dipisahkan.</p>
         <h3>Sheet yang digunakan</h3><p className="source-line">dim_wilayah · dim_waktu · dim_pilar_idsd · fact_total_idsd · fact_skor_pilar · fact_kfd · fact_eppd · fact_kemiskinan</p>
       </div>
     </DialogContent>
@@ -49,7 +49,7 @@ export function DashboardLoading() {
   return <div role="status" aria-label="Memuat dashboard"><PageHeader title="Dashboard" description="Menyiapkan ringkasan indikator pembangunan daerah." parent="Ringkasan" /><div className="kpi-grid">{[1, 2, 3, 4].map(n => <Skeleton key={n} className="dashboard-loading-kpi" />)}</div><Skeleton className="dashboard-loading-filters" /><Skeleton className="map-loading" /></div>;
 }
 
-export default function Dashboard() {
+export default function Dashboard({regions}:{regions:RegionRecord[]}) {
   const searchParams = useSearchParams();
   const year = data.years.includes(Number(searchParams.get("year"))) ? Number(searchParams.get("year")) : 2024;
   const metric: Metric = metricKeys.includes(searchParams.get("indicator") as Metric) ? searchParams.get("indicator") as Metric : "idsd";
@@ -168,7 +168,7 @@ export default function Dashboard() {
       <div id="dashboard-filters" className="dashboard-filters" data-open={filtersOpen} aria-label="Filter dashboard">
         <YearMultiSelect years={[...data.years].reverse()} selected={visibleMapYears} onToggle={toggleMapYear} />
         <SelectField label="Indikator peta & peringkat" value={metric} onValueChange={v => setFilter("indicator", v)} options={metricKeys.map(k => ({ value: k, label: metrics[k].label }))} />
-        <RegionalControls level={level} province={parent} kind={kind} selected={code} onChange={(field,v) => setFilter(field==='province'?'parent':field,v)} />
+        <RegionalControls regionRecords={regions} level={level} province={parent} kind={kind} selected={code} onChange={(field,v) => setFilter(field==='province'?'parent':field,v)} />
         <SelectField label="Periode kemiskinan" value={period} onValueChange={v => setFilter("period", v)} options={[{ value: "Maret", label: "Maret" }, { value: "September", label: "September" }]} />
         <Button variant="ghost" onClick={reset}><RotateCcw />Reset</Button>
       </div>

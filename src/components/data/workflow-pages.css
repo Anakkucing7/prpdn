@@ -1,4 +1,37 @@
 .workflow-page { min-width: 0; }
+.template-downloads { width: 100%; display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; padding: 18px; border: 1px solid #dfe5ee; border-radius: 6px; }
+.template-downloads h3 { font-size: 16px; font-weight: 600; }
+.template-downloads > div:first-child { margin-right: auto; }
+.template-downloads > [data-slot="field"] { flex: 0 1 245px; min-width: 0; }
+.template-downloads > p { flex-basis: 100%; }
+.region-entry .data-panel-heading { flex-wrap: wrap; align-items: center; }
+.region-entry .data-panel-heading a { color: #135d9a; text-decoration: underline; text-underline-offset: 3px; }
+.region-entry .segment-control { display: inline-flex; flex-wrap: wrap; padding: 3px; background: #f1f5f9; border: 1px solid #a4b6c7; border-radius: 5px; }
+.region-entry .segment-control button { min-height: 42px; padding: 6px 14px; border-radius: 3px; font-size: 14px; font-weight: 550; color: #425c7a; cursor: pointer; }
+.region-entry .segment-control button[aria-pressed="true"] { background: #102d50; color: white; }
+.region-entry .segment-control button:focus-visible { outline: 2px solid #1769c2; outline-offset: 2px; }
+.region-entry .transfer-field input { min-width: 0; width: 100%; min-height: 44px; }
+.region-entry .transfer-field small { font-size: 12px; line-height: 1.5; }
+@media(min-width: 940px) {
+  .region-form .region-hierarchy:has(> :nth-child(3)) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+.region-entry .workflow-result { width: 100%; text-align: left; padding: 16px; background: #edf8f2; }
+.region-entry .workflow-result p { margin: 10px 0; }
+.region-entry .workflow-upload h3 { overflow-wrap: anywhere; }
+.region-form, .region-preview-list { display: grid; grid-template-columns: minmax(0,1fr); width: 100%; gap: 18px; }
+.region-form h2, .region-preview-list h2 { font-size: 18px; font-weight: 600; }
+.region-form h2:not(:first-child) { padding-top: 18px; border-top: 1px solid #dfe5ee; }
+.region-form > button, .region-preview-list > button { justify-self: start; }
+.region-form [role="alert"], .region-preview-list [data-state="error"] { color: #b4232d; }
+.region-preview-list ol { margin: 0; padding: 0; list-style: none; }
+.region-preview-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; padding: 14px 0; border-top: 1px solid #dfe5ee; overflow-wrap: anywhere; }
+.region-preview-list li > span { flex: 1 1 320px; }
+@media(max-width: 640px) {
+  .template-downloads { padding: 14px; }
+  .region-entry .segment-control button { padding-inline: 9px; flex: 1 1 auto; }
+  .region-entry .workflow-upload { padding: 14px; }
+  .region-entry .workflow-upload > svg { display: none; }
+}
 .transfer-field { display: grid; gap: 7px; font-size: 13px; min-width: 0; }
 .transfer-field small { color: #58667b; overflow-wrap: anywhere; }
 .transfer-field textarea { width: 100%; min-height: 80px; border: 1px solid #b6c2d1; border-radius: 5px; padding: 10px; resize: vertical; font: inherit; }

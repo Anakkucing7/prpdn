@@ -7,15 +7,24 @@ import { Button } from '@/components/ui/button';
 import PublicExplorer from '@/components/public/public-explorer';
 import { CountUp } from '@/components/public/count-up';
 import { HeroPanorama } from '@/components/public/hero-panorama';
-import { spatialReference } from '@/lib/regions';
+import { readMapRegions } from '@/server/services/map-regions';
+
+export const dynamic='force-dynamic';
 
 export const metadata = {
   title: 'Data Pembangunan Daerah',
   description:
-    'Portal informasi pembangunan daerah dan analitika spasial 514 kabupaten/kota se-Indonesia. Platform riset kebijakan dan perencanaan wilayah berbasis data empiris.',
+    'Portal informasi pembangunan daerah dan analitika spasial kabupaten/kota se-Indonesia. Platform riset kebijakan dan perencanaan wilayah berbasis data empiris.',
 };
 
-export default function Home() {
+export default async function Home() {
+  const regions=await readMapRegions({fallback:true});
+  const counts=regions.reduce((total,region)=>{
+    if(region.level==='PROV')total.PROV++;
+    else if(region.level==='KAB')total.KAB++;
+    else if(region.level==='KOTA')total.KOTA++;
+    return total;
+  },{PROV:0,KAB:0,KOTA:0});
   return (
     <>
       <section className="public-hero" aria-labelledby="hero-title">
@@ -90,7 +99,7 @@ export default function Home() {
             <div className="hero-stats-grid" role="region" aria-label="Cakupan administratif Indonesia">
               <div className="hero-stat-col">
                 <div className="stat-num-row">
-                  <strong><CountUp value={spatialReference.counts.PROV} /></strong>
+                  <strong><CountUp value={counts.PROV} /></strong>
                   <span className="stat-unit">Provinsi</span>
                 </div>
                 <span className="stat-note">Termasuk 4 DOB Papua</span>
@@ -98,7 +107,7 @@ export default function Home() {
 
               <div className="hero-stat-col">
                 <div className="stat-num-row">
-                  <strong><CountUp value={spatialReference.counts.KAB} /></strong>
+                  <strong><CountUp value={counts.KAB} /></strong>
                   <span className="stat-unit">Kabupaten</span>
                 </div>
                 <span className="stat-note">Pemerintahan daerah otonom</span>
@@ -106,7 +115,7 @@ export default function Home() {
 
               <div className="hero-stat-col">
                 <div className="stat-num-row">
-                  <strong><CountUp value={spatialReference.counts.KOTA} /></strong>
+                  <strong><CountUp value={counts.KOTA} /></strong>
                   <span className="stat-unit">Kota</span>
                 </div>
                 <span className="stat-note">Kawasan perkotaan otonom</span>
@@ -114,7 +123,7 @@ export default function Home() {
 
               <div className="hero-stat-col stat-col-total">
                 <div className="stat-num-row">
-                  <strong><CountUp value={spatialReference.counts.KAB + spatialReference.counts.KOTA} /></strong>
+                  <strong><CountUp value={counts.KAB + counts.KOTA} /></strong>
                   <span className="stat-unit">Kabupaten / Kota</span>
                 </div>
                 <span className="stat-note">Total cakupan spasial nasional</span>
@@ -125,7 +134,7 @@ export default function Home() {
       </section>
 
       <div className="public-container">
-        <PublicExplorer />
+        <PublicExplorer regions={regions} />
         <Suspense fallback={<section className="news-loading" aria-label="Berita riset" role="status">Memuat berita riset…</section>}><NewsHome /></Suspense>
 
         <section className="public-about" id="tentang">

@@ -45,7 +45,7 @@ export default function RegionMap(props: RegionMapProps) {
     if (!map.getSource('boundary')) return;
     const codes = new Set(current.regions.map(region => region.code));
     const shapes = geometry.current.features.filter(feature => codes.has(feature.properties.code));
-    const nextSourceKey = JSON.stringify([current.selected, current.regions.map(region => region.code), current.colors]);
+    const nextSourceKey = JSON.stringify([current.selected, current.regions.map(region => [region.code,region.longitude,region.latitude]), current.colors]);
     const nextColorKey = JSON.stringify([current.regions.map(region => region.code), current.colors]);
     const colorsChanged = colorKey.current !== '' && colorKey.current !== nextColorKey;
     colorKey.current = nextColorKey;
@@ -79,7 +79,7 @@ export default function RegionMap(props: RegionMapProps) {
       }
     }
 
-    const nextViewKey = JSON.stringify([current.selected, shapes.map(feature => feature.properties.code), current.nationalOverview]);
+    const nextViewKey = JSON.stringify([current.selected, current.regions.map(r=>[r.code,r.longitude,r.latitude]), current.nationalOverview]);
     if (viewKey.current !== nextViewKey) {
       const animate = viewKey.current !== '' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       viewKey.current = nextViewKey;
@@ -91,7 +91,11 @@ export default function RegionMap(props: RegionMapProps) {
       }
       const focused = current.selected ? shapes.filter(feature => feature.properties.code === current.selected) : shapes;
       for (const feature of focused) if ('coordinates' in feature.geometry) collect(feature.geometry.coordinates);
-      if (!Number.isFinite(bounds[0][0])) current.regions.filter(region => !current.selected || region.code === current.selected).forEach(region => { if (region.longitude !== null && region.latitude !== null) collect([region.longitude, region.latitude]); });
+      const outlined = new Set(focused.map(feature => feature.properties.code));
+      for (const region of current.regions) {
+        if (current.selected && region.code !== current.selected) continue;
+        if (!outlined.has(region.code) && region.longitude !== null && region.latitude !== null) collect([region.longitude, region.latitude]);
+      }
       map.fitBounds(current.nationalOverview || !Number.isFinite(bounds[0][0]) ? extent : bounds, { padding: { top: yearSelection(current) ? 78 : 52, bottom: 40, left: 45, right: 30 }, maxZoom: current.selected ? 11 : 8, duration: animate ? 300 : 0 });
     }
   }

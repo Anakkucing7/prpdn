@@ -10,7 +10,7 @@ import { SelectField } from '@/components/ui-patterns';
 import { YearMultiSelect } from '@/components/data/year-multi-select';
 import { DataFilters, NoResults, Pagination } from '@/components/data/data-controls';
 import { TrendDelta } from '@/components/trend-delta';
-import { regions, matchesQuery, levelName } from '@/lib/regions';
+import { matchesQuery, levelName, type RegionRecord } from '@/lib/regions';
 import {
   data,
   metrics,
@@ -37,7 +37,7 @@ const Chart = dynamic(() => import('@/components/dashboard/analytics-chart'), {
   loading: () => <p className="chart-loading-text" role="status">Memuat grafik…</p>,
 });
 
-export default function PublicExplorer() {
+export default function PublicExplorer({regions}:{regions:RegionRecord[]}) {
   const [level, setLevel] = useState('PROV');
   const [province, setProvince] = useState('all');
   const [kind, setKind] = useState('all');
@@ -219,6 +219,7 @@ export default function PublicExplorer() {
             }`}
           >
             <RegionalControls
+              regionRecords={regions}
               level={level}
               province={province}
               kind={kind}

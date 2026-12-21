@@ -1,4 +1,4 @@
-import { LayoutDashboard, ChartNoAxesCombined, Map, FileChartColumn, Landmark, Users, ClipboardList, Target, ListTree, CalendarDays, Upload, Download, ClipboardCheck, ShieldCheck, History, Settings, Newspaper, type LucideIcon } from "lucide-react";
+import { LayoutDashboard, ChartNoAxesCombined, Map, MapPinPlus, FileChartColumn, Landmark, Users, ClipboardList, Target, ListTree, CalendarDays, Upload, Download, ClipboardCheck, ShieldCheck, History, Settings, Newspaper, type LucideIcon } from "lucide-react";
 import { effectivePermissions, permitted, type PermissionModule, type Permissions } from './permissions';
 
 export type NavigationItem = { slug: string; label: string; icon: LucideIcon; phase: number };
@@ -20,6 +20,7 @@ export const navigation: { label: string; items: NavigationItem[] }[] = [
     { slug: "years", label: "Master Tahun", icon: CalendarDays, phase: 4 },
   ] },
   { label: "Pengelolaan Data", items: [
+    { slug: "add-region", label: "Tambah Wilayah", icon: MapPinPlus, phase: 5 },
     { slug: "import", label: "Import Data", icon: Upload, phase: 5 },
     { slug: "export", label: "Ekspor Data", icon: Download, phase: 5 },
     { slug: "validation", label: "Validasi Data", icon: ClipboardCheck, phase: 5 },
@@ -37,6 +38,7 @@ export function navigationForPermissions(roleId?: string, permissions: Permissio
   permissions = effectivePermissions(roleId, permissions);
   return navigation.map(group => ({ ...group, items: group.items.filter(item => {
     if (roleId === 'super-admin') return true;
+    if (item.slug === 'add-region') return permitted(permissions,'regions','manage');
     if (item.slug === 'news') return roleId === 'administrator';
     if (item.slug === 'roles') return false;
     if (item.slug === 'activity' && roleId !== 'administrator') return false;

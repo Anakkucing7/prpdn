@@ -47,21 +47,22 @@ export async function stageFile(file:ParsedFile,datasetInput:unknown,mappingInpu
  const dataset=datasetSchema.parse(datasetInput);datasetPermission(actor,dataset,'manage');
  const changeMode=z.enum(['REVIEW','ACCEPT_ALL']).parse(modeInput);
  if(!file.rows?.length||!file.columns||!file.sheet)throw new HttpError(422,'Pilih sheet berisi record.');
- if(file.sql&&file.rows.some(r=>r.data.dataset!==dataset))throw new HttpError(422,'Dataset SQL harus sama dengan tujuan; satu dataset per batch.');
+ const ledgerSql=file.sql&&file.sqlFormat!=='template';
+ if(ledgerSql&&file.rows.some(r=>r.data.dataset!==dataset))throw new HttpError(422,'Dataset SQL harus sama dengan tujuan; satu dataset per batch.');
  const source=checkSource({filename:file.filename,sheet:file.sheet,columns:file.columns,dataset});
- if(!file.sql&&source.issue)throw new HttpError(422,source.issue);
+ if(!ledgerSql&&source.issue)throw new HttpError(422,source.issue);
  let mapping=mappingSchema.parse(mappingInput) as Mapping;
- if(file.sql){mapping={code:'code',name:'name',year:'year',value:'value',...(dataset==='idsd-pillar'?{pillarId:'pillarId'}:{}),...(dataset==='rpjmd'?{indicator:'indicator',unit:'unit',category:'category',endValue:'endValue'}:{}),...(dataset==='poverty'?{period:'period',population:'population',povertyLine:'povertyLine'}:{}),...(['kfd','eppd'].includes(dataset)?{category:'category'}:{})};}
+ if(ledgerSql){mapping={code:'code',name:'name',year:'year',value:'value',...(dataset==='idsd-pillar'?{pillarId:'pillarId'}:{}),...(dataset==='rpjmd'?{indicator:'indicator',unit:'unit',category:'category',endValue:'endValue'}:{}),...(dataset==='poverty'?{period:'period',population:'population',povertyLine:'povertyLine'}:{}),...(['kfd','eppd'].includes(dataset)?{category:'category'}:{})};}
  else validateMapping(mapping,file.columns,dataset);
- const codeSystem=file.sql?'KEMENDAGRI':z.enum(['BPS','KEMENDAGRI']).parse(codeSystemInput??defaultImportCodeSystem(dataset,mapping.code));
+ const codeSystem=ledgerSql?'KEMENDAGRI':z.enum(['BPS','KEMENDAGRI']).parse(codeSystemInput??defaultImportCodeSystem(dataset,mapping.code));
  const refs=await references(db(),dataset);
- const prepared=file.rows.map(row=>{const raw=file.sql?sqlRow(row.data):row.data;return {...row,source:raw,...normalize(raw,mapping,dataset,refs,codeSystem,file.sql?undefined:source.level)};});
+ const prepared=file.rows.map(row=>{const raw=ledgerSql?sqlRow(row.data):row.data;return {...row,source:raw,...normalize(raw,mapping,dataset,refs,codeSystem,ledgerSql?undefined:source.level)};});
  const counts=new Map<string,number>();for(const row of prepared)counts.set(row.key,(counts.get(row.key)||0)+1);
  for(const row of prepared)if(counts.get(row.key)!>1)row.findings.push({severity:'ERROR',code:'DUPLICATE',message:'Identitas berulang dalam batch. Koreksi kunci atau tolak baris duplikat sebelum persetujuan.'});
  return db().$transaction(async tx=>{
   const canAcceptAll=changeMode==='ACCEPT_ALL'&&prepared.every(r=>status(r.findings)!=='ERROR');
-  const batch=await tx.importBatch.create({data:{filename:file.filename,sha256:file.sha256,size:file.size,dataset,sheet:file.sheet!,columns:file.sql?Object.keys(prepared[0].source):file.columns!,mapping:auditJson(mapping),changeMode,codeSystem,creatorId:actor.id,status:canAcceptAll||prepared.every(r=>r.identical&&status(r.findings)!=='ERROR')?'READY':'REVIEW'}});
-  for(let i=0;i<prepared.length;i+=250)await tx.importRow.createMany({data:prepared.slice(i,i+250).map(r=>{const rowStatus=status(r.findings);const ignored=r.identical&&rowStatus!=='ERROR';const accepted=changeMode==='ACCEPT_ALL'&&rowStatus!=='ERROR';return {batchId:batch.id,rowNumber:r.rowNumber,original:auditJson(r.data),corrected:file.sql?auditJson(r.source):Prisma.DbNull,normalized:auditJson(r.normalized),findings:auditJson(r.findings),status:rowStatus,decision:ignored?'IGNORE':accepted?'ACCEPT':'PENDING',reviewNote:ignored?'Identik dengan data tersimpan; diabaikan otomatis.':accepted?'Diterima melalui opsi Terima seluruh perubahan.':null,reviewedBy:ignored||accepted?actor.id:null,reviewedAt:ignored||accepted?new Date():null};})});
+  const batch=await tx.importBatch.create({data:{filename:file.filename,sha256:file.sha256,size:file.size,dataset,sheet:file.sheet!,columns:ledgerSql?Object.keys(prepared[0].source):file.columns!,mapping:auditJson(mapping),changeMode,codeSystem,creatorId:actor.id,status:canAcceptAll||prepared.every(r=>r.identical&&status(r.findings)!=='ERROR')?'READY':'REVIEW'}});
+  for(let i=0;i<prepared.length;i+=250)await tx.importRow.createMany({data:prepared.slice(i,i+250).map(r=>{const rowStatus=status(r.findings);const ignored=r.identical&&rowStatus!=='ERROR';const accepted=changeMode==='ACCEPT_ALL'&&rowStatus!=='ERROR';return {batchId:batch.id,rowNumber:r.rowNumber,original:auditJson(r.data),corrected:ledgerSql?auditJson(r.source):Prisma.DbNull,normalized:auditJson(r.normalized),findings:auditJson(r.findings),status:rowStatus,decision:ignored?'IGNORE':accepted?'ACCEPT':'PENDING',reviewNote:ignored?'Identik dengan data tersimpan; diabaikan otomatis.':accepted?'Diterima melalui opsi Terima seluruh perubahan.':null,reviewedBy:ignored||accepted?actor.id:null,reviewedAt:ignored||accepted?new Date():null};})});
   await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,action:file.sql?'SQL_IMPORT_STAGED':'IMPORT_STAGED',module:'import',entity:batch.id,after:{dataset,file:file.filename,sha256:file.sha256,rows:prepared.length,changeMode,acceptedAll:canAcceptAll}}});
   return {id:batch.id,version:batch.version};
  },{timeout:120000});

@@ -4,24 +4,46 @@ const {parentPort,workerData}=require('node:worker_threads');
 const fs=require('node:fs');
 const XLSX=require('xlsx');
 try{
- const {path,extension,sheet,preview,maxRows,sqlPrefix,sqlHeader,sqlColumns}=workerData;
+ const {path,extension,sheet,preview,maxRows,sqlPrefix,sqlHeader,sqlColumns,sqlTemplates=[]}=workerData;
  if(extension==='sql'){
   const lines=fs.readFileSync(path,'utf8').trim().split(/\r?\n/);
-  if(lines.shift()!==sqlHeader||lines.length>maxRows)throw Error('Format SQL PRPDN atau batas jumlah baris tidak valid.');
-  const rows=lines.map((line,index)=>{
-   if(!line.startsWith(sqlPrefix)||!line.endsWith(');'))throw Error('Hanya INSERT format PRPDN yang diterima. Pernyataan SQL lain ditolak.');
-   let rest=line.slice(sqlPrefix.length,-2);const values=[];
-   while(rest){const match=/^(NULL|''|CONVERT\(0x([0-9a-f]+) USING utf8mb4\))(,|$)/.exec(rest);if(!match)throw Error('Token SQL tidak didukung.');values.push(match[1]==='NULL'?null:match[1]==="''"?'':Buffer.from(match[2],'hex').toString('utf8'));rest=rest.slice(match[0].length);}
-   if(values.length!==sqlColumns.length)throw Error('Kolom SQL tidak sesuai format PRPDN.');
-   const data=Object.fromEntries(sqlColumns.map((c,i)=>[c,values[i]]));
-   for(const key of ['raw','issues','metadata']){const parsed=JSON.parse(data[key]);if(parsed===null||typeof parsed!=='object')throw Error('Metadata SQL PRPDN tidak valid.');}
-   return {rowNumber:index+2,data};
-  });
-  if(!rows.length)throw Error('Berkas tidak memiliki record.');
-  parentPort.postMessage({sheets:['PRPDN'],sheet:'PRPDN',columns:sqlColumns,rows:preview?rows.slice(0,20):rows,total:rows.length});
+  const header=lines.shift();
+  const legacy=!!sqlHeader&&header===sqlHeader;
+  const spec=legacy?{sqlPrefix,columns:sqlColumns,sheet:'PRPDN'}:sqlTemplates.find(item=>item.sqlHeader===header);
+  if(!spec)throw Error('Gunakan berkas SQL atau template SQL PRPDN dari halaman ini.');
+  const rows=[];
+  let total=0;
+  for(const [index,source] of lines.entries()){
+   const line=legacy?source:source.trim();
+   if(!legacy&&(!line||line.startsWith('-- ')))continue;
+   if(total>=maxRows)throw Error('Jumlah baris melebihi batas impor.');
+   if(!line.startsWith(spec.sqlPrefix)||!line.endsWith(');'))throw Error(`Baris ${index+2}: gunakan satu INSERT sesuai template PRPDN per baris.`);
+   let rest=line.slice(spec.sqlPrefix.length,-2);
+   const values=[];
+   while(rest){
+    const token=legacy?/^(NULL|''|CONVERT\(0x([0-9a-f]+) USING utf8mb4\))(,|$)/:/^\s*(NULL|'(?:[^'\\]|'')*'|[+-]?\d+(?:\.\d+)?)\s*(,|$)/;
+    const match=token.exec(rest);
+    if(!match)throw Error(`Baris ${index+2}: gunakan angka, teks dalam petik satu, atau NULL.`);
+    const literal=match[1];
+    const value=literal==='NULL'?null:legacy?(literal==="''"?'':Buffer.from(match[2],'hex').toString('utf8')):literal.startsWith("'")?literal.slice(1,-1).replaceAll("''","'"):literal;
+    if(!legacy&&typeof value==='string'&&value.length>10000)throw Error(`Baris ${index+2}: isi kolom terlalu panjang.`);
+    values.push(value);
+    rest=rest.slice(match[0].length);
+    if(!rest&&match[match.length-1]===',')throw Error(`Baris ${index+2}: koma terakhir harus diikuti nilai.`);
+   }
+   if(values.length!==spec.columns.length)throw Error(`Baris ${index+2}: jumlah nilai tidak sama dengan kolom pada template.`);
+   const data=Object.fromEntries(spec.columns.map((column,i)=>[column,values[i]]));
+   if(legacy){
+    for(const key of ['raw','issues','metadata']){const parsed=JSON.parse(data[key]);if(parsed===null||typeof parsed!=='object')throw Error('Metadata SQL PRPDN tidak valid.');}
+   }
+   total++;
+   if(!preview||rows.length<20)rows.push({rowNumber:index+2,data});
+  }
+  if(!total)throw Error('Berkas belum memiliki baris data. Isi template sebelum mengimpor.');
+  parentPort.postMessage({sheets:[spec.sheet],sheet:spec.sheet,columns:spec.columns,rows,total,sqlFormat:legacy?'ledger':'template'});
  }else{
   const names=XLSX.readFile(path,{bookSheets:true}).SheetNames;
-  const selectedSheet=sheet||(preview&&names.length===1?names[0]:undefined);
+  const selectedSheet=sheet||(names.length===1?names[0]:undefined);
   if(!selectedSheet){parentPort.postMessage({sheets:names});}
   else{
    if(!names.includes(selectedSheet))throw Error('Sheet tidak ditemukan.');

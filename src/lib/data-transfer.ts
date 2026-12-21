@@ -18,7 +18,7 @@ export const curatedFactSources={
  fact_eppd_kabkota:{dataset:'eppd',level:'KABKOTA',code:'id_kabkota_eppd',name:'nama_kabkota_eppd'},
  fact_kemiskinan_kabkota:{dataset:'poverty',level:'KABKOTA',code:'id_kabkota',name:'nama_kabkota'},
 } as const satisfies Record<string,{dataset:TransferDataset;level:ImportRegionLevel;code:string;name:string}>;
-const factValueColumns:Record<TransferDataset,string>={
+export const factValueColumns:Record<TransferDataset,string>={
  idsd:'skor_idsd_total','idsd-pillar':'skor_pilar',kfd:'rasio_kfd',poverty:'persentase_penduduk_miskin',eppd:'skor_eppd',rpjmd:'nilai_awal',
 };
 const sourceToken=(name:string)=>name.trim().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');

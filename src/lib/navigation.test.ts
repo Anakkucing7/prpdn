@@ -12,12 +12,20 @@ test('sidebar follows the default permissions for all six roles', () => {
     'internal-viewer': readOnly,
     operator: [...readOnly, 'import'],
     validator: [...readOnly, 'import', 'validation'],
-    administrator: [...readOnly, 'import', 'validation', 'indicators', 'years', 'users', 'activity', 'settings', 'news'],
+    administrator: [...readOnly, 'add-region', 'import', 'validation', 'indicators', 'years', 'users', 'activity', 'settings', 'news'],
     'super-admin': navigation.flatMap(group => group.items.map(item => item.slug)),
   };
   for (const role of Object.keys(expected) as RoleId[]) {
     assert.deepEqual(slugs(role, initialPermissions(role)).sort(), [...expected[role]].sort(), role);
   }
+});
+
+test('region entry requires manage access and precedes imports', () => {
+  for (const role of ['administrator','super-admin'] as const) {
+    const items=slugs(role,initialPermissions(role));
+    assert.equal(items[items.indexOf('import')-1],'add-region');
+  }
+  assert.ok(!slugs('administrator',{regions:['view']}).includes('add-region'));
 });
 
 test('sidebar uses actual permissions, omits empty groups, and keeps server restrictions', () => {

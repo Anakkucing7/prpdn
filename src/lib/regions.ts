@@ -9,7 +9,11 @@ const regions = workbookRegions.map(region => {
 export { spatialReference };
 
 export { regions };
-export type RegionRecord = typeof regions[number];
+export type RegionRecord = Omit<typeof regions[number], 'longitude' | 'latitude'> & {
+  longitude: number | null;
+  latitude: number | null;
+  masterEntry?: boolean;
+};
 export const regionByCode = new Map(regions.map(region => [region.code, region]));
 export const provinces = regions.filter(region => region.level === "PROV");
 export const provinceOptions = [{ value: "all", label: "Semua provinsi" }, ...provinces.map(r => ({ value: r.code, label: r.name }))];

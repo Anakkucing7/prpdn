@@ -6,7 +6,10 @@ const nextConfig: NextConfig = {
 
   output: "standalone",
   serverExternalPackages: ["pdfkit", "xlsx"],
-  outputFileTracingIncludes: {"/api/admin/imports/[[...path]]": ["./scripts/parse-import.cjs", "./node_modules/xlsx/**/*"]},
+  outputFileTracingIncludes: {
+    "/api/admin/imports/[[...path]]": ["./scripts/parse-import.cjs", "./node_modules/xlsx/**/*"],
+    "/api/admin/region-entry": ["./scripts/parse-import.cjs", "./node_modules/xlsx/**/*"],
+  },
   trailingSlash: true,
 
   images: {
