@@ -174,6 +174,27 @@ export function identity(row:{dataset:string;code?:string;regionCode?:string|nul
  if(row.dataset==='rpjmd')key.push(row.indicator?.trim().toLowerCase()??null,row.category?.trim().toLowerCase()??'');
  return createHash('sha256').update(JSON.stringify(key)).digest('hex');
 }
+// A duplicate at upload can become unique after another row is corrected or rejected.
+// Always compare the entire batch, including rows outside the current page/filter.
+export function resolvedDuplicates(rows:ReadonlyArray<{id:string;normalized:unknown;status:string;decision:string;findings:unknown}>){
+ const counts=new Map<string,number>();
+ const candidates=new Map<string,{key:string;findings:Finding[]}>();
+ for(const row of rows){
+  if(row.decision==='REJECT')continue;
+  const value=row.normalized as Normalized|null;
+  if(!value?.dataset||!Number.isInteger(value.year))continue;
+  const key=identity(value);
+  counts.set(key,(counts.get(key)??0)+1);
+  if(!value.regionCode||row.decision!=='PENDING'||row.status!=='ERROR')continue;
+  const findings=row.findings as Finding[];
+  if(!findings.some(f=>f.code==='DUPLICATE'&&f.severity==='ERROR'))continue;
+  const remaining=findings.filter(f=>f.code!=='DUPLICATE');
+  if(!remaining.some(f=>f.severity==='ERROR'))candidates.set(row.id,{key,findings:remaining});
+ }
+ for(const [id,{key}] of candidates)if(counts.get(key)!==1)candidates.delete(id);
+ return candidates;
+}
+
 export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDataset,refs:References,codeSystem:'BPS'|'KEMENDAGRI'='KEMENDAGRI',expectedLevel?:ImportRegionLevel){
  const get=(field:keyof Mapping)=>text(raw[mapping[field]||'']);
  const findings:Finding[]=[];

@@ -146,6 +146,64 @@ test('duplicate advice reflects currently matching rows across the batch',async(
  assert.match(await explainDuplicate(),/Sekarang tidak ada baris lain/);
 });
 
+test('a pending duplicate is released only after the other identity is corrected or rejected',()=>{
+ const validation=service<typeof rules>('import-rules',{...deps,'node:crypto':{createHash}});
+ const normalized={regionCode:'9120',dataset:'kfd',year:2025};
+ const duplicate={severity:'ERROR',code:'DUPLICATE',message:'Ganda'};
+ const warning={severity:'WARNING',code:'CATEGORY',message:'Periksa kategori'};
+ const row={id:'1253',decision:'PENDING',normalized,status:'ERROR',findings:[duplicate,warning]};
+ const other={...row,id:'10'};
+ for(const decision of ['PENDING','ACCEPT','IGNORE']){
+  assert.equal(validation.resolvedDuplicates([row,{...other,decision}]).size,0);
+ }
+ const resolved=validation.resolvedDuplicates([row,{...other,decision:'REJECT'}]);
+ assert.equal(resolved.get(row.id)?.findings[0],warning);
+ assert.equal(resolved.get(row.id)?.findings.length,1);
+ assert.equal(validation.resolvedDuplicates([row,{...other,normalized:{...normalized,year:2024}}]).size,2);
+ assert.equal(validation.resolvedDuplicates([{...row,findings:[duplicate,{...duplicate,code:'NUMBER'}]}]).size,0);
+ assert.equal(validation.resolvedDuplicates([{...row,normalized:null}]).size,0);
+ assert.equal(row.findings.length,2);
+});
+
+test('the remaining KFD row can be selected and revalidated without editing the source',async()=>{
+ const fields={...mapping,year:'year',value:'rasio_kfd',category:'category'};
+ const batch={id:'sample',version:2,filename:'fact_kfd_kabkota.csv',sheet:'Sheet1',columns:Object.values(fields),dataset:'kfd',mapping:fields,codeSystem:'KEMENDAGRI',status:'REVIEW'};
+ const row={id:'remaining',rowNumber:1253,decision:'PENDING',status:'ERROR',version:1,
+  normalized:{regionCode:'9120',dataset:'kfd',year:2025},original:{...raw('9120','Kabupaten Mamberamo Raya'),year:2025,rasio_kfd:'0.302',category:'Tinggi'},
+  findings:[{severity:'ERROR',code:'DUPLICATE',message:'Identitas berulang'}]};
+ const empty={findMany:async()=>[]};
+ const saved:Record<string,unknown>[]=[];
+ const client={...db(),year:empty,dimTime:{findMany:async()=>[{id:2025,year:2025}]},indicator:empty,dimPillarIdsd:empty,observation:empty,
+  importBatch:{findUnique:async()=>batch,findUniqueOrThrow:async()=>batch,update:async()=>batch},
+  importRow:{
+   findMany:async({where}:{where:{decision?:unknown;rowNumber?:{gt:number}}})=>where.decision==='ACCEPT'||where.rowNumber?.gt===1253?[]:[{...row}],
+   count:async({where}:{where:unknown})=>JSON.stringify(where).includes('notIn')?0:1,
+   update:async({data}:{data:Record<string,unknown>})=>saved.push(data),
+  },auditLog:{create:async()=>null},
+ };
+ const database={...client,$transaction:async(fn:(tx:typeof client)=>Promise<unknown>)=>fn(client)};
+ const dependencies={...deps,'../db':{db:()=>database},'node:crypto':{createHash},'@/generated/prisma/client':{Prisma}};
+ const validation=service('import-rules',dependencies);
+ const feedback=service('import-feedback',{...dependencies,'./import-rules':validation});
+ const api=service<typeof import('../server/services/imports')>('imports',{
+  ...dependencies,zod:{z},'@/lib/permissions':permissions,'../access':{HttpError:Error},'./masters':{auditJson:(x:unknown)=>x},
+  './import-rules':validation,'./import-feedback':feedback,
+ });
+ const actor={id:'admin',name:'Admin',roleId:'super-admin',role:{permissions:{}}} as import('../server/services/imports').Actor;
+ const detail=await api.batchDetail(batch.id,actor,new URLSearchParams());
+ assert.equal(detail.counts.error,0);
+ assert.equal(detail.blockedTotal,0);
+ assert.equal(detail.rows[0].status,'VALID');
+ assert.equal(detail.rows[0].decision,'PENDING');
+ assert.equal(saved.length,0);
+ const result=await api.reviewRows(batch.id,{batchVersion:2,decision:'ACCEPT',allMatching:true,rowDecisionFilter:'PENDING',excludedRowIds:[],expectedCount:1},actor);
+ assert.equal(result.count,1);
+ assert.equal(saved[0].decision,'ACCEPT');
+ assert.equal((saved[0].normalized as transfer.Normalized).value,'0.302');
+ assert.equal((saved[0].findings as transfer.Finding[]).some(f=>f.code==='DUPLICATE'),false);
+ assert.equal((row.original as transfer.TransferRow)[mapping.code],'9120');
+});
+
 test('batch corrections require a specific source choice and skip ambiguous, duplicate and rejected rows',async()=>{
  const batch={id:'example',version:2,filename:'fact_kfd_kabkota.csv',dataset:'kfd',mapping:{...mapping,year:'year',value:'rasio_kfd'},codeSystem:'KEMENDAGRI',status:'REVIEW'};
  const row={id:'first',rowNumber:2,version:1,status:'ERROR',decision:'PENDING',findings:[{severity:'ERROR',code:'REGION_NAME'}],

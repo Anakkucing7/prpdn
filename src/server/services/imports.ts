@@ -5,7 +5,7 @@ import {db} from '../db';
 import {HttpError} from '../access';
 import {auditJson} from './masters';
 import {datasets,identifyImportSource,defaultImportCodeSystem,reviewDecisionFilters,reviewFindingFilters,type BulkReviewResult,type TransferDataset,type Mapping,type TransferRow,type Finding} from '@/lib/data-transfer';
-import {identity,normalize,references,validateMapping} from './import-rules';
+import {identity,normalize,references,resolvedDuplicates,validateMapping} from './import-rules';
 import {explainImportRows} from './import-feedback';
 import type {ParsedFile} from './import-files';
 import {permitted,type Permissions} from '@/lib/permissions';
@@ -72,15 +72,23 @@ export async function batchAccess(id:string,actor:Actor,action:'view'|'manage'='
  if(batch.filename.toLowerCase().endsWith('.sql')&&actor.roleId!=='super-admin')throw new HttpError(403,'Batch SQL hanya dapat diakses Super Admin.');
  datasetPermission(actor,batch.dataset,action);return batch;
 }
+async function duplicateReview(client:Prisma.TransactionClient,batchId:string){
+ const rows=await client.importRow.findMany({where:{batchId},select:{id:true,status:true,decision:true,findings:true,normalized:true}});
+ return resolvedDuplicates(rows);
+}
 async function summary(id:string){
- const rows=await db().importRow.findMany({where:{batchId:id},select:{status:true,decision:true,findings:true}});
+ const rows=await db().importRow.findMany({where:{batchId:id},select:{id:true,status:true,decision:true,findings:true}});
+ const resolved=rows.some(r=>r.decision==='PENDING'&&r.status==='ERROR'&&(r.findings as Finding[]).some(f=>f.code==='DUPLICATE'))
+  ?await duplicateReview(db(),id):resolvedDuplicates([]);
  const counts={total:0,valid:0,warning:0,error:0,regionErrors:0,accepted:0,rejected:0,pending:0,ignored:0,updates:0,inserts:0};
  for(const row of rows){
-  const findings=row.findings as Finding[];
+  const correction=resolved.get(row.id);
+  const findings=correction?.findings??row.findings as Finding[];
+  const quality=correction?status(findings):row.status;
   counts.total++;
-  if(row.status==='VALID')counts.valid++;
-  if(row.status==='WARNING')counts.warning++;
-  if(row.status==='ERROR'){
+  if(quality==='VALID')counts.valid++;
+  if(quality==='WARNING')counts.warning++;
+  if(quality==='ERROR'){
    counts.error++;
    if((row.decision==='PENDING'||row.decision==='REJECT')&&findings.some(f=>f.severity==='ERROR'&&['REGION','REGION_NAME','LEVEL'].includes(f.code)))counts.regionErrors++;
   }
@@ -89,7 +97,7 @@ async function summary(id:string){
   else if(row.decision==='IGNORE')counts.ignored++;
   else counts.pending++;
  }
- return counts;
+ return {counts,resolved};
 }
 async function replacementLinks(ids:string[],actor:Actor){
  if(!ids.length)return new Map<string,string>();
@@ -116,7 +124,7 @@ export async function batchHistory(actor:Actor,page=1){
  const currentPage=Math.max(1,Math.min(Math.trunc(page),Math.ceil(total/size)));
  const batches=await db().importBatch.findMany({where,orderBy:[{createdAt:'desc'},{id:'desc'}],take:size,skip:(currentPage-1)*size,include:{creator:{select:{name:true}}}});
  const [links,counts]=await Promise.all([replacementLinks(batches.filter(batch=>!!checkSource(batch).issue).map(batch=>batch.id),actor),Promise.all(batches.map(batch=>summary(batch.id)))]);
- return {rows:batches.map((batch,index)=>({...batch,counts:counts[index],replacementBatchId:links.get(batch.id)??null})),total,page:currentPage,size};
+ return {rows:batches.map((batch,index)=>({...batch,counts:counts[index].counts,replacementBatchId:links.get(batch.id)??null})),total,page:currentPage,size};
 }
 export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  await batchAccess(id,actor);
@@ -124,19 +132,27 @@ export async function batchDetail(id:string,actor:Actor,query:URLSearchParams){
  const decision=z.enum(reviewDecisionFilters).parse(query.get('decision')||'all');
  const finding=z.enum(reviewFindingFilters).parse(query.get('finding')||'all');
  const batch=await db().importBatch.findUniqueOrThrow({where:{id},include:{creator:{select:{name:true}}}});
- const where:Prisma.ImportRowWhereInput={batchId:id,...(decision!=='all'?{decision}:{}),...(finding==='ERROR'?{status:'ERROR'}:{})};
+ const {counts,resolved}=await summary(id);
+ const errors:Prisma.ImportRowWhereInput={status:'ERROR',...(resolved.size?{id:{notIn:[...resolved.keys()]}}:{})};
+ const where:Prisma.ImportRowWhereInput={batchId:id,...(decision!=='all'?{decision}:{}),...(finding==='ERROR'?errors:{})};
  const reviewableWhere={AND:[where,{decision:{not:'IGNORE'}}]};
  const {issue:sourceIssue,level:sourceLevel}=checkSource(batch);
- const [total,reviewableTotal,blockedTotal,counts,links]=await Promise.all([
+ const [total,reviewableTotal,blockedTotal,links]=await Promise.all([
   db().importRow.count({where}),
   db().importRow.count({where:reviewableWhere}),
-  db().importRow.count({where:{AND:[reviewableWhere,{status:'ERROR'}]}}),
-  summary(id),
+  db().importRow.count({where:{AND:[reviewableWhere,errors]}}),
   replacementLinks(sourceIssue?[id]:[],actor),
  ]);
  const size=25;
  const page=Math.min(requestedPage,Math.max(1,Math.ceil(total/size)));
  const rows=await db().importRow.findMany({where,orderBy:{rowNumber:'asc'},take:size,skip:(page-1)*size});
+ for(const row of rows){
+  const correction=resolved.get(row.id);
+  if(correction&&row.decision==='PENDING'){
+   row.findings=correction.findings;
+   row.status=status(correction.findings);
+  }
+ }
  return {...batch,sourceIssue,replacementBatchId:links.get(id)??null,canManageDataset:hasDatasetPermission(actor,batch.dataset,'manage'),rows:await explainImportRows(batch,rows,sourceLevel),total,reviewableTotal,blockedTotal,counts,page,size};
 }
 async function acceptedRowsByIdentity(tx:Prisma.TransactionClient,batchId:string,excludingId?:string){
@@ -206,12 +222,15 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
   const source=checkSource(batch);
   if(source.issue)throw new HttpError(422,source.issue);
   const where:Prisma.ImportRowWhereInput={batchId:id,decision:{not:'IGNORE'}};
+  const errorFilter='allMatching' in payload&&payload.rowFindingFilter==='ERROR';
+  const resolved=payload.decision==='ACCEPT'||errorFilter?await duplicateReview(tx,id):resolvedDuplicates([]);
   if('rowIds' in payload){
    where.id={in:payload.rowIds};
   }else{
    if(payload.rowDecisionFilter!=='all')where.decision={equals:payload.rowDecisionFilter,not:'IGNORE'};
    if(payload.rowFindingFilter==='ERROR')where.status='ERROR';
-   if(payload.excludedRowIds.length)where.id={notIn:payload.excludedRowIds};
+   const excluded=errorFilter?[...payload.excludedRowIds,...resolved.keys()]:payload.excludedRowIds;
+   if(excluded.length)where.id={notIn:excluded};
   }
   const count=await tx.importRow.count({where});
   const expectedCount='rowIds' in payload?payload.rowIds.length:payload.expectedCount;
@@ -237,19 +256,28 @@ export async function reviewRows(id:string,input:unknown,actor:Actor):Promise<Bu
     if(!rows.length)break;
     const acceptableIds:string[]=[];
     for(const row of rows){
-     const sourceFindings=row.findings as Finding[];
+     const correction=resolved.get(row.id);
+     const sourceFindings=correction?.findings??row.findings as Finding[];
      let reason=sourceFindings.find(finding=>finding.severity==='ERROR')?.message;
-     if(!reason&&row.status==='ERROR')reason='Ada kesalahan sumber yang perlu dikoreksi.';
+     if(!reason&&row.status==='ERROR'&&!correction)reason='Ada kesalahan sumber yang perlu dikoreksi.';
      if(!reason){
       refs??=await references(tx,batch.dataset);
-      const {findings,key}=normalize((row.corrected??row.original) as TransferRow,mapping,dataset,refs,codeSystem,source.level);
+      const {findings,key,normalized}=normalize((row.corrected??row.original) as TransferRow,mapping,dataset,refs,codeSystem,source.level);
       reason=findings.find(finding=>finding.severity==='ERROR')?.message;
+      if(correction&&key!==correction.key)reason='Identitas baris berubah. Periksa kembali sebelum menerima.';
       if(!reason&&hasImportConflict(findings)!==hasImportConflict(sourceFindings)){
        reason='Data tersimpan berubah sejak baris ini diperiksa. Tinjau kembali sebelum menerima.';
       }
       const duplicate=accepted.get(key);
       if(!reason&&duplicate&&duplicate.id!==row.id)reason=duplicateMessage(duplicate.rowNumber);
       if(!reason)accepted.set(key,row);
+      if(!reason&&correction){
+       await tx.importRow.update({where:{id:row.id,batchId:id,decision:'PENDING'},data:{
+        ...data,normalized:auditJson(normalized),findings:auditJson(findings),status:status(findings),
+       }});
+       applied++;
+       continue;
+      }
      }
      if(reason){
       if(skippedExamples.length<5)skippedExamples.push({rowNumber:row.rowNumber,reason});

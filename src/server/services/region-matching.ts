@@ -7,7 +7,7 @@ import {canApproveImport,effectivePermissions,permitted,type Permissions} from '
 import {HttpError} from '../access';
 import {db} from '../db';
 import {batchAccess,checkSource,type Actor} from './imports';
-import {identity,manualRegionChoices,matchImportRegion,normalize,references} from './import-rules';
+import {identity,manualRegionChoices,matchImportRegion,normalize,references,resolvedDuplicates} from './import-rules';
 import {auditJson} from './masters';
 
 const regionFindings=new Set(['REGION','REGION_NAME','LEVEL','REGION_MASTER']);
@@ -31,6 +31,7 @@ async function buildMatchPlan(tx:Prisma.TransactionClient,batch:ImportBatch,mode
  const rows=await tx.importRow.findMany({where:{batchId:batch.id},orderBy:{rowNumber:'asc'},select:{id:true,rowNumber:true,version:true,original:true,corrected:true,normalized:true,findings:true,status:true,decision:true}});
  const refs=await references(tx,dataset);
  const master=refs.master.summary;
+ const resolved=resolvedDuplicates(rows);
  const reserved=new Map<string,number>();
  const candidates=[];
  let pendingErrors=0;
@@ -43,7 +44,7 @@ async function buildMatchPlan(tx:Prisma.TransactionClient,batch:ImportBatch,mode
    const key=identity(normalized);
    reserved.set(key,(reserved.get(key)??0)+1);
   }
-  if(row.status==='ERROR'&&row.decision==='PENDING')pendingErrors++;
+  if(row.status==='ERROR'&&row.decision==='PENDING'&&!resolved.has(row.id))pendingErrors++;
   if(row.status!=='ERROR'||!badRegion||(row.decision!=='PENDING'&&row.decision!=='REJECT'))continue;
 
   const raw=(row.corrected??row.original) as TransferRow;
