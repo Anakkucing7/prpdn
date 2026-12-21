@@ -8,6 +8,7 @@ import {db} from '../db';
 import {HttpError} from '../access';
 import {auditJson} from './masters';
 import type {ParsedFile} from './import-files';
+import {checkRegionEntry} from './region-master';
 
 const cellText=(value:unknown)=>typeof value==='number'?String(value):value??'';
 const text=(max:number,required=true)=>z.preprocess(cellText,z.string().trim().min(required?1:0,'Isi kolom ini.').max(max));
@@ -30,11 +31,13 @@ const regionSchema=z.object({
  }
  if(value.kode_provinsi_dagri&&value.kode_provinsi_dagri!==value.kode_dagri.slice(0,2))ctx.addIssue({code:'custom',path:['kode_provinsi_dagri'],message:'Dua digit awal kode Kemendagri harus sesuai provinsi induk.'});
  if(province&&!value.nama_region)ctx.addIssue({code:'custom',path:['nama_region'],message:'Isi kawasan atau pulau untuk provinsi.'});
+ const {problem}=checkRegionEntry(value.kode_dagri,value.kode_bps,value.nama_dagri,value.nama_bps,value.level_wilayah);
+ if(problem)ctx.addIssue({code:'custom',path:['kode_dagri'],message:problem});
 });
 
 type RegionInput=z.infer<typeof regionSchema>;
 type DraftRow={rowNumber:number;data:unknown};
-type Entry=RegionInput&{rowNumber:number;island:string};
+type Entry=RegionInput&{rowNumber:number;island:string;verified:boolean};
 const requiredHeaders=regionTemplate.columns.filter(column=>!['kode_provinsi_dagri','nama_region'].includes(column));
 const nameKey=(name:string)=>name.trim().replace(/\s+/g,' ').toLocaleUpperCase('id');
 
@@ -111,7 +114,9 @@ async function planRegions(client:Prisma.TransactionClient,input:DraftRow[]){
     }
     if(!status.messages.length){
      status.state='ready';
-     entries.push({...value,island,rowNumber:row.rowNumber});
+     const {verified}=checkRegionEntry(code,bps,value.nama_dagri,value.nama_bps,value.level_wilayah);
+     if(!verified)status.messages.push('Belum ada di acuan 2025. Wilayah dapat ditambahkan ke peta, tetapi belum bisa dipakai untuk validasi impor.');
+     entries.push({...value,island,rowNumber:row.rowNumber,verified});
     }
    }
   }
@@ -155,8 +160,8 @@ async function saveRegions(tx:Prisma.TransactionClient,entries:Entry[],actor:Use
   ...dimension(row),codeDagriDotted:`${row.kode_dagri.slice(0,2)}.${row.kode_dagri.slice(2)}`,type:row.level_wilayah==='KAB'?1:2,
  }))});
  await tx.regionCode.createMany({data:entries.flatMap(row=>[
-  {system:'KEMENDAGRI',code:row.kode_dagri,regionCode:row.kode_dagri,source,verified:true},
-  {system:'BPS',code:row.kode_bps,regionCode:row.kode_dagri,source,verified:true},
+  {system:'KEMENDAGRI',code:row.kode_dagri,regionCode:row.kode_dagri,source,verified:row.verified},
+  {system:'BPS',code:row.kode_bps,regionCode:row.kode_dagri,source,verified:row.verified},
  ])});
  await tx.auditLog.create({data:{actorId:actor.id,actorName:actor.name,module:'regions',action:isFile?'REGIONS_IMPORTED':'REGION_CREATED',
   entity:isFile?'regions':entries[0].kode_dagri,after:auditJson({source,count:entries.length,regions:entries}),

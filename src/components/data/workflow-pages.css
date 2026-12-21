@@ -76,6 +76,20 @@
 .workflow-validation-panel { min-inline-size: 0; max-inline-size: 100%; }
 .workflow-validation-scroll { contain: inline-size; inline-size: 100%; }
 .workflow-region-match-table { min-width: 680px; }
+.workflow-match-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); gap: 12px; padding: 16px clamp(12px,2vw,24px); scroll-margin-top: 110px; }
+.workflow-match-options button { display: grid; align-content: start; gap: 6px; padding: 14px 16px; text-align: left; color: #102d50; background: white; border: 1px solid #bdcede; border-radius: 6px; cursor: pointer; }
+.workflow-match-options button:hover:not(:disabled), .workflow-match-options button[aria-pressed=true] { background: #eef6ff; border-color: #1769c2; }
+.workflow-match-options button[aria-pressed=true] { box-shadow: inset 3px 0 #1769c2; }
+.workflow-match-options button:focus-visible { outline: 2px solid #1769c2; outline-offset: 2px; }
+.workflow-match-options button:disabled { cursor: default; opacity: .65; }
+#region-match-results { min-width: 0; max-width: 100%; }
+#region-match-results .workflow-selection-count { flex-basis: 100%; }
+#region-match-results .workflow-bulk-toolbar label { margin-right: auto; }
+.workflow-match-change { color: #12578d; font-weight: 700; }
+.workflow-match-options span, .workflow-match-note { color: #455b76; font-size: 13px; line-height: 1.5; }
+.workflow-match-note { flex-basis: 100%; }
+.workflow-match-note summary { cursor: pointer; color: #854c00; font-weight: 600; }
+.workflow-match-note ul { max-height: 16rem; overflow: auto; overflow-wrap: anywhere; padding: 8px 0; }
 .workflow-region-match-table td { vertical-align: top; }
 .workflow-region-match-table details { max-width: 28ch; margin-top: 6px; }
 .workflow-region-match-table summary { cursor: pointer; }

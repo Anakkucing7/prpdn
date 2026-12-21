@@ -2,9 +2,9 @@ import 'server-only';
 import type {ImportBatch,ImportRow} from '@/generated/prisma/client';
 import {transferFields,type Finding,type ImportRegionLevel,type Mapping,type Normalized,type RegionCorrection,type TransferField,type TransferRow} from '@/lib/data-transfer';
 import {db} from '../db';
-import {geographyReferences,identity,lookupImportRegion,manualRegionChoices,matchImportRegion} from './import-rules';
+import {geographyReferences,identity,lookupImportRegion,manualRegionChoices,masterProblem,matchImportRegion} from './import-rules';
 
-const regionIssues=new Set(['REGION','REGION_NAME','LEVEL','REGION_PARENT']);
+const regionIssues=new Set(['REGION','REGION_NAME','LEVEL','REGION_PARENT','REGION_MASTER']);
 const existingIssues=new Set(['DB_CONFLICT','DB_DUPLICATE']);
 const fieldByCode:Record<string,TransferField>={
  REGION:'code',REGION_NAME:'code',REGION_PARENT:'code',LEVEL:'code',DUPLICATE:'code',DB_DUPLICATE:'code',
@@ -99,7 +99,10 @@ export async function explainImportRows(batch:ImportBatch,rows:ImportRow[],sourc
     const code=String(raw[mapping.code??'']??'').trim();
     const name=display(raw[mapping.name??'']);
     const master=lookupImportRegion(code,codeSystem,geography);
-    if(finding.code==='REGION_NAME'||finding.code==='REGION'){
+    const problem=masterProblem(code,codeSystem,geography);
+    if(problem)message=problem;
+    else if(finding.code==='REGION_MASTER')message='Acuan wilayah berubah. Periksa kembali kode dan nama pada baris ini.';
+    else if(finding.code==='REGION_NAME'||finding.code==='REGION'){
      message=master?`Kode ${codeLabel} ${code} di database adalah ${master.region.name}. Nama di file tertulis “${name}”.`:
       code?`Kode ${codeLabel} ${code} untuk “${name}” belum ditemukan di database.`:'Isi kode wilayah dari sumber data.';
      if(regionCorrection){

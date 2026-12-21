@@ -76,6 +76,13 @@ export const regionMatchReasonLabels:Record<RegionMatchReason,string>={
 };
 export type RegionCorrection={code:string;name:string;reason:RegionMatchReason};
 export type RegionChoice={code:string;name:string;reason:'KEEP_NAME'|'KEEP_CODE'};
+export const regionMatchModes=['SAFE','KEEP_NAME','KEEP_CODE'] as const;
+export type RegionMatchMode=typeof regionMatchModes[number];
+export const regionMatchLabels:Record<RegionMatchMode,string>={
+ SAFE:'Padanan jelas dan typo',
+ KEEP_NAME:'Ikuti nama, perbaiki kode',
+ KEEP_CODE:'Ikuti kode, perbaiki nama',
+};
 export type StagedRow={id:string;rowNumber:number;original:TransferRow;corrected:TransferRow|null;normalized:Normalized|null;findings:Finding[];regionCorrection?:RegionCorrection|null;regionChoices?:RegionChoice[];status:string;decision:string;reviewNote:string|null;reviewedBy:string|null;reviewedAt:string|null;version:number};
 export const reviewDecisionFilters=['all','PENDING','ACCEPT','REJECT','IGNORE'] as const;
 export type ReviewDecisionFilter=(typeof reviewDecisionFilters)[number];
@@ -94,15 +101,15 @@ export type RegionMatchSuggestion={
  sourceCode:string;
  sourceName:string;
  matchedSystem:'BPS'|'KEMENDAGRI';
- reason?:RegionMatchReason;
+ reason?:RegionMatchReason|RegionChoice['reason'];
  targetCode:string;
- kemendagriCode:string;
+ kemendagriCode:string;bpsCode:string;
  targetName:string;
  previousDecision:'PENDING'|'REJECT';
  decision:'ACCEPT'|'IGNORE';
  findings:Finding[];
 };
-export type RegionMatchPreview={version:number;fingerprint:string;codeSystem:'BPS'|'KEMENDAGRI';manualCount:number;master:{provinces:number;municipalities:number;unlinked:number};suggestions:RegionMatchSuggestion[]};
+export type RegionMatchPreview={mode:RegionMatchMode;version:number;fingerprint:string;codeSystem:'BPS'|'KEMENDAGRI';manualCount:number;master:{provinces:number;municipalities:number;unlinked:number;issues:{code:string;name:string;reason:string}[]};suggestions:RegionMatchSuggestion[]};
 export type BatchSummary={id:string;filename:string;dataset:TransferDataset;sheet:string;changeMode:string;codeSystem:string;status:string;version:number;createdAt:string;approvedAt:string|null;approvedBy:string|null;creator:{name:string};replacementBatchId?:string|null;counts:{total:number;valid:number;warning:number;error:number;regionErrors?:number;accepted:number;rejected:number;pending:number;ignored:number;updates:number;inserts:number}};
 export type BatchDetail=BatchSummary&{columns:string[];mapping:Mapping;sourceIssue:string|null;canManageDataset?:boolean;rows:StagedRow[];total:number;blockedTotal:number;reviewableTotal:number;page:number;size:number};
 export const sqlColumns=['id','dataset','sourceSheet','sourceRow','sourceFile','sourceCode','regionCode','sourceName','year','period','pillarId','indicator','unit','value','endValue','category','raw','issues','metadata'] as const;

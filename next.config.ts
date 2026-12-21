@@ -7,8 +7,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["pdfkit", "xlsx"],
   outputFileTracingIncludes: {
-    "/api/admin/imports/[[...path]]": ["./scripts/parse-import.cjs", "./node_modules/xlsx/**/*"],
-    "/api/admin/region-entry": ["./scripts/parse-import.cjs", "./node_modules/xlsx/**/*"],
+    "/api/admin/imports/[[...path]]": ["./scripts/parse-import.cjs", "./node_modules/xlsx/**/*", "./references/region-codes-bps-2025.csv"],
+    "/api/admin/region-entry": ["./scripts/parse-import.cjs", "./node_modules/xlsx/**/*", "./references/region-codes-bps-2025.csv"],
   },
   trailingSlash: true,
 

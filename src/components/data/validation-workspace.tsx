@@ -31,7 +31,7 @@ function RowFindings({row,mapping,onEdit,showMatch=false,showMaster=false,region
    <strong>{finding.severity==='ERROR'?'Kesalahan':'Peringatan'}</strong>
    <span>{finding.message}</span>
    {onEdit&&<a className="workflow-finding-link" href={`#${target}`} onClick={event=>{event.preventDefault();onEdit(field);}}>{label}</a>}
-   {showMatch&&finding.hasRegionMatch&&<a className="workflow-finding-link" href="#region-match-open" onClick={event=>{event.preventDefault();focusTarget('region-match-open');}}>Ke pratinjau padanan</a>}
+   {showMatch&&(finding.hasRegionMatch||(row.decision==='PENDING'&&row.regionChoices?.length===2&&field==='code'))&&<a className="workflow-finding-link" href="#region-match-open" onClick={event=>{event.preventDefault();focusTarget('region-match-open');}}>Ke koreksi wilayah massal</a>}
    {showMaster&&finding.code==='YEAR'&&<Link className="workflow-finding-link" href="/admin/years/">Buka Master Tahun</Link>}
    {showMaster&&finding.code==='INDICATOR'&&<Link className="workflow-finding-link" href="/admin/indicators/">Buka Master Indikator</Link>}
   </li>;
@@ -292,8 +292,8 @@ function BatchReview({id,review,approve,workspace='validation'}:ValidationWorksp
     {batch.status==='COMPLETED'&&<p>Penyimpanan selesai: {batch.counts.accepted} perubahan diterapkan; {batch.counts.ignored} baris identik dilewati. Data yang ditolak tidak ditulis.</p>}
    </section>
    <dl className="workflow-summary">{[['Total baris',batch.counts.total],['Tanpa temuan',batch.counts.valid],['Ada peringatan',batch.counts.warning],['Ada kesalahan',batch.counts.error]].map(([label,count])=><div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
-   {canMatch&&<RegionMatchPreview key={batch.version} id={batch.id} disabled={submittingDisabled} onApplied={count=>{
-    setFeedback(`${numberFormat.format(count)} padanan disetujui.`);
+   {canMatch&&<RegionMatchPreview key={batch.version} id={batch.id} disabled={submittingDisabled} onApplied={(count,pending)=>{
+    setFeedback(`${numberFormat.format(count)} koreksi tersimpan di batch. ${pending?numberFormat.format(pending)+' baris belum ditinjau.':'Semua baris sudah ditinjau.'}`);
     setSkippedReview(null);
     setSelection(emptySelection);
     setRefresh(value=>value+1);

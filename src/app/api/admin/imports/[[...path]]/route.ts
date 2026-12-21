@@ -29,7 +29,7 @@ async function handle(request:Request,{params}:Context){
   if(request.method==='GET'&&path.length===1)return json(await batchDetail(path[0],actor,new URL(request.url).searchParams));
   if(request.method==='PATCH'&&action==='review')return json(await reviewRow(path[0],await body(request),actor));
   if(request.method==='POST'&&action==='bulk-review')return json(await reviewRows(path[0],await body(request),actor));
-  if(request.method==='GET'&&regionMatching)return json(await previewRegionMatches(path[0],actor));
+  if(request.method==='GET'&&regionMatching)return json(await previewRegionMatches(path[0],actor,new URL(request.url).searchParams.get('mode')??'SAFE'));
   if(request.method==='POST'&&regionMatching)return json(await applyRegionMatches(path[0],await body(request),actor));
   if(request.method==='POST'&&action==='finish')return json(await finishBatch(path[0],await body(request),actor));
   throw new HttpError(405,'Operasi tidak tersedia.');

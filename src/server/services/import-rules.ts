@@ -4,22 +4,21 @@ import {Prisma} from '@/generated/prisma/client';
 import {type TransferDataset,type TransferRow,type Mapping,type Normalized,type Finding,type ImportRegionLevel,type RegionChoice,type RegionMatchReason,requiredFields,datasetFields} from '@/lib/data-transfer';
 import {HttpError} from '../access';
 import {db} from '../db';
+import {auditRegionMaster,bridgeBpsName,canonicalName,currentBpsName,nameLevel,referenceOwner} from './region-master';
 type Client=Prisma.TransactionClient;
 export async function geographyReferences(client:Client=db()){
  const [regions,regionCodes,provinceDimensions,municipalityDimensions]=await Promise.all([
   client.region.findMany({select:{code:true,name:true,level:true,provinceCode:true,metadata:true,active:true}}),
   client.regionCode.findMany({where:{verified:true},select:{system:true,code:true,regionCode:true}}),
-  client.dimProvince.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true,active:true}}),
-  client.dimMunicipality.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true,active:true}}),
+  client.dimProvince.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true,active:true,level:true}}),
+  client.dimMunicipality.findMany({select:{codeBps:true,codeDagri:true,nameBps:true,nameDagri:true,active:true,level:true,type:true,codeDagriDotted:true}}),
  ]);
  const sourceRegions=new Map(regionCodes.map(row=>[`${row.system}:${row.code}`,row.regionCode]));
  const geoDimensions=new Map([...provinceDimensions,...municipalityDimensions].map(row=>[String(row.codeDagri),row]));
- for(const [code,row] of geoDimensions){
-  sourceRegions.set(`BPS:${row.codeBps}`,code);
-  sourceRegions.set(`KEMENDAGRI:${code}`,code);
- }
+ const dimensionByBps=new Map([...geoDimensions].map(([code,row])=>[String(row.codeBps),code]));
  const byRegionCode=new Map(regions.map(region=>[region.code,region]));
- return {regions,sourceRegions,geoDimensions,byRegionCode};
+ const master=auditRegionMaster(byRegionCode,geoDimensions,sourceRegions);
+ return {regions,sourceRegions,geoDimensions,byRegionCode,dimensionByBps,master};
 }
 export async function references(client:Client=db(),dataset?:string){
  const [geography,years,dimensionYears,pillars,indicators,observations]=await Promise.all([
@@ -33,17 +32,24 @@ export async function references(client:Client=db(),dataset?:string){
 }
 type References=Awaited<ReturnType<typeof references>>;
 const text=(value:unknown)=>value===null||value===undefined?'':String(value).trim();
-const canonicalName=(value:string)=>value.toLocaleUpperCase('id').trim().replace(/^(?:PROVINSI\s+|PEMERINTAH\s+|KABUPATEN\s+|KAB\.\s*|KAB\s+|KOTA\s+)+/,'').replace(/[.]/g,'').replace(/\s+/g,' ').trim().replace(/^DKI JAKARTA$/,'DAERAH KHUSUS IBUKOTA JAKARTA').replace(/^DI YOGYAKARTA$/,'DAERAH ISTIMEWA YOGYAKARTA').replace(/\s/g,'');
 const normalizedCode=(code:string,system:'BPS'|'KEMENDAGRI')=>system==='KEMENDAGRI'&&/^\d{2}\.\d{2}$/.test(code)?code.replace('.',''):code.replace(/^(\d{2}|\d{4})[.,]0+$/,'$1');
 
-function nameLevel(name:string){
- const prefix=/^(?:PEMERINTAH\s+)?(KABUPATEN\b|KAB\.|KAB\b|KOTA\b|PROVINSI\b)/i.exec(name)?.[1]?.toUpperCase();
- return prefix==='KOTA'?'KOTA':prefix==='PROVINSI'?'PROV':prefix?'KAB':null;
-}
 
 type Geography=Awaited<ReturnType<typeof geographyReferences>>;
+export function masterProblem(code:string,system:'BPS'|'KEMENDAGRI',refs:Geography){
+ const key=normalizedCode(code,system);
+ const owner=referenceOwner(system,key)??refs.sourceRegions.get(`${system}:${key}`)??(
+  system==='BPS'?refs.dimensionByBps.get(key):refs.geoDimensions.has(key)?key:undefined
+ );
+ if(!owner)return null;
+ const problem=refs.master.problems.get(owner);
+ if(!problem&&referenceOwner(system,key)===owner)return null;
+ return `Kode ${system==='BPS'?'BPS':'Kemendagri'} ${code} belum bisa dipakai. ${problem??'Padanan kode tidak sesuai acuan.'} Minta tim kurasi memeriksa Data Wilayah.`;
+}
 export function lookupImportRegion(code:string,system:'BPS'|'KEMENDAGRI',refs:Geography){
- const regionCode=refs.sourceRegions.get(`${system}:${normalizedCode(code,system)}`);
+ const key=normalizedCode(code,system);
+ const regionCode=refs.sourceRegions.get(`${system}:${key}`);
+ if(!regionCode||!refs.master.usable.has(regionCode)||referenceOwner(system,key)!==regionCode)return null;
  const region=regionCode?refs.byRegionCode.get(regionCode):undefined;
  const dimension=regionCode?refs.geoDimensions.get(regionCode):undefined;
  return region&&dimension?{region,dimension}:null;
@@ -55,7 +61,9 @@ function matchesRegionName(sourceName:string,region:RegionLookup['region'],dimen
  return !!name&&(!level||region.level===level)&&regionNames(region,dimension).includes(name);
 }
 
-const regionNames=(region:RegionLookup['region'],dimension:RegionLookup['dimension'])=>[region.name,dimension.nameBps,dimension.nameDagri].map(canonicalName);
+const regionNames=(region:RegionLookup['region'],dimension:RegionLookup['dimension'])=>[
+ region.name,dimension.nameBps,dimension.nameDagri,currentBpsName(String(dimension.codeBps)),bridgeBpsName(String(dimension.codeBps)),
+].filter(Boolean).map(canonicalName);
 
 function oneEditApart(first:string,second:string){
  if(first===second||Math.abs(first.length-second.length)>1)return false;
@@ -85,7 +93,7 @@ function typoRegion(sourceCode:string,sourceName:string,refs:Geography,codeSyste
   return {found:registered,reason:'NAME_TYPO' as const};
  }
  // The conflicting code may intentionally identify another region if it exists in either system.
- if(exact.length!==1||(['BPS','KEMENDAGRI'] as const).some(system=>refs.sourceRegions.has(`${system}:${normalizedCode(sourceCode,system)}`)))return null;
+ if(exact.length!==1||(['BPS','KEMENDAGRI'] as const).some(system=>referenceOwner(system,normalizedCode(sourceCode,system))||masterProblem(sourceCode,system,refs)))return null;
  const found=exact[0];
  const targetCode=String(codeSystem==='BPS'?found.dimension.codeBps:found.dimension.codeDagri);
  const code=normalizedCode(sourceCode,codeSystem);
@@ -95,7 +103,7 @@ function typoRegion(sourceCode:string,sourceName:string,refs:Geography,codeSyste
 export function matchImportRegion(raw:TransferRow,mapping:Mapping,refs:Geography,codeSystem:'BPS'|'KEMENDAGRI'){
  if(!mapping.code||!mapping.name)return null;
  const sourceCode=text(raw[mapping.code]),sourceName=text(raw[mapping.name]);
- if(!sourceCode||!sourceName)return null;
+ if(!sourceCode||!sourceName||masterProblem(sourceCode,codeSystem,refs))return null;
  const alternateSystem=codeSystem==='BPS'?'KEMENDAGRI':'BPS';
  const registered=lookupImportRegion(sourceCode,codeSystem,refs);
  const alternate=lookupImportRegion(sourceCode,alternateSystem,refs);
@@ -107,17 +115,18 @@ export function matchImportRegion(raw:TransferRow,mapping:Mapping,refs:Geography
  const exact=declaredMatch??alternateMatch;
  const typo=exact?null:typoRegion(sourceCode,sourceName,refs,codeSystem,registered);
  const found=exact??typo?.found;
- if(!found)return null;
+ if(!found||!refs.master.usable.has(found.region.code))return null;
  const targetCode=String(codeSystem==='BPS'?found.dimension.codeBps:found.dimension.codeDagri);
  const targetName=found.region.name;
  if(refs.sourceRegions.get(`${codeSystem}:${targetCode}`)!==found.region.code)return null;
  const reason:RegionMatchReason=typo?.reason??'EXACT';
  return {system,reason,targetCode,targetName,sourceCode,sourceName,corrected:{...raw,[mapping.code]:targetCode,[mapping.name]:targetName}};
 }
-// Conflicting identities need a human decision. Never include these in bulk matches.
+// Conflicting identities require an explicit choice, even in a bulk review.
 export function manualRegionChoices(raw:TransferRow,mapping:Mapping,refs:Geography,system:'BPS'|'KEMENDAGRI',level?:ImportRegionLevel):RegionChoice[]{
  if(!mapping.code||!mapping.name)return [];
  const sourceName=text(raw[mapping.name]),sourceCode=text(raw[mapping.code]);
+ if(masterProblem(sourceCode,system,refs))return [];
  const byCode=lookupImportRegion(sourceCode,system,refs);
  const choices:RegionChoice[]=[];
  function option(found:RegionLookup,reason:RegionChoice['reason']){
@@ -168,7 +177,11 @@ export function normalize(raw:TransferRow,mapping:Mapping,dataset:TransferDatase
  const resolved=lookupImportRegion(rawCode,codeSystem,refs);
  const region=resolved?.region;
  const dimension=resolved?.dimension;
- if(!region||!dimension)issue('ERROR','REGION',`Kode ${codeSystem} ${rawCode||'(kosong)'} belum punya padanan pada dimensi wilayah. Periksa sistem kode dan sumber resmi.`);
+ if(!region||!dimension){
+  const problem=masterProblem(code,codeSystem,refs);
+  if(problem)issue('ERROR','REGION_MASTER',problem,'code');
+  else issue('ERROR','REGION',`Kode ${codeSystem} ${rawCode||'(kosong)'} belum punya padanan pada dimensi wilayah. Periksa sistem kode dan sumber resmi.`);
+ }
  const sourceName=get('name');
  if(region&&dimension&&sourceName){
   if(!matchesRegionName(sourceName,region,dimension))issue('ERROR','REGION_NAME','Kode dan nama wilayah di file menunjuk ke daerah yang berbeda. Periksa keduanya sebelum menerima.','code');
